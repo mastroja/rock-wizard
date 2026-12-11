@@ -27,7 +27,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import feedback, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import feedback, fixes, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -661,7 +661,12 @@ def learned():
 def scoreboard():
     """Every trained model's results on one page (train.scoreboard), and which one the app uses."""
     from train import scoreboard as board
-    return board.build()
+    r = board.build()
+    for b in r.get("insts", []):  # the model's name where it went into the app (Blaze 3.1)
+        for row in b.get("rows", []):
+            reg = version.registered(row.get("tag", "")) if row.get("tag") else None
+            row["model"] = reg["name"] if reg else ""
+    return r
 
 
 def _library_for_suggestions():
@@ -2185,15 +2190,40 @@ async def setlist_update(req: Request):
 
 
 @app.get("/api/chart")
-def chart_notes(folder: str):
-    """The Expert notes of a song in staging or Quickplay, for the note highway."""
+def chart_notes(folder: str, request: Request):
+    """The Expert notes of a song in staging or Quickplay, for the note highway. "fixable": the
+    owner can fix notes from the highway (RockWizard's own notes.mid charts only)."""
     f, a, t, _ = song_ref(folder)
     try:
-        return preview.notes(f) | {"artist": a, "title": t}
+        notes = preview.notes(f)
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
     except Exception as e:
         raise HTTPException(422, f"This chart can't be shown: {e}")
+    fixable = is_owner(request) and library.is_ours(f) and (f / "notes.mid").exists() and not (f / "notes.chart").exists()
+    return notes | {"artist": a, "title": t, "fixable": fixable}
+
+
+_fix_lock = threading.Lock()
+
+
+@app.post("/api/chart/fix")
+async def chart_fix(req: Request):
+    """Save fixes made in the note highway: {folder, part, edits: [...]} (chc.fixes). Owner only,
+    RockWizard's charts only; the old chart goes to chart backups first."""
+    require_owner(req)
+    b = await req.json()
+    f = our_song(b.get("folder", ""))
+    with _fix_lock:
+        try:
+            r = fixes.apply(f, str(b.get("part", "")), list(b.get("edits") or []), who(req))
+        except fixes.Refused as e:
+            raise HTTPException(400, str(e))
+        except (KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, f"Those fixes couldn't be read: {e}")
+    social.log("fixed", who(req), f"fixed {r['fixes']} note{'' if r['fixes'] == 1 else 's'} in {tidy.read_ini(f).get('name') or f.name}",
+               folder=str(f))
+    return r | preview.notes(f)
 
 
 @app.get("/api/invite")

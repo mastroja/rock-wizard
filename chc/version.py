@@ -8,12 +8,13 @@ song.ini fields, written by pipeline.write_chart:
                changes what charts come out (not for model changes: chc_models has those)
   chc_vocals   the vocal model, when the song has a vocal chart
   chc_charted  the day it was charted
-  chc_names    the same in words, for reading song.ini by eye ("Guitar 7, Bass 4, ... Charting 2")
+  chc_names    the same in words, for reading song.ini by eye ("Blaze 3.1, Quake 2.2, ... Charting 3")
 
-Model names (chc/model_names.json): a part's models are numbered in the order they went into the
-app (Guitar 1, Guitar 2, ...), keyed by file fingerprint so a name never moves to another file.
-Switching a new model into the app means adding its entry with the next number. The charting
-code has its own count: Charting <ENGINE>.
+Model names (chc/model_names.json): each part has a name (guitar Blaze, bass Quake, drums Thunder,
+beats Pulse) and its models a major.minor version: major for a new network or training set, minor
+for tuning, new outputs or a new stem. Keyed by file fingerprint so a name never moves to another
+file. Switching a new model into the app means adding its entry with the next version. The
+charting code has its own count: Charting <ENGINE>.
 
 Songs charted before these fields existed have chc_models (guitar, bass, drums) only, and count as
 engine 1. Light imports only: the server lists songs with this.
@@ -100,7 +101,7 @@ def outdated(ini: dict, now: dict | None = None) -> list[str]:
 
 
 def name_of(tag: str) -> str:
-    """A readable name for a model fingerprint: its registered name and since when ("Guitar 7, Nov 10");
+    """A readable name for a model fingerprint: its registered name and since when ("Blaze 3.1, Nov 10");
     for a model never registered, its training-run file and date ("guitar_sw, Nov 10"), or the
     fingerprint itself when no model file has it any more."""
     reg = registered(tag)
@@ -133,7 +134,7 @@ def describe(ini: dict) -> dict:
 
 
 def upgrades(ini: dict) -> list[str]:
-    """What updating the song would change, in words: ["Guitar 5 → 7", "Charting 1 → 2"]."""
+    """What updating the song would change, in words: ["Blaze 2.2 → 3.1", "Charting 1 → 2"]."""
     now, rec, out = current(), record(ini), []
     for k in outdated(ini, now):
         if k == "charting":

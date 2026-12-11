@@ -4,10 +4,11 @@ Reads notes.mid (any resolution) or notes.chart, whoever made it, and never chan
 Unlike chc.rechart's readers it skips what it doesn't know instead of refusing the chart: this is
 only for looking.
 
-notes(folder) -> {"length": seconds, "parts": {"guitar": [[time, lanes, hold], ...], ...}}
+notes(folder) -> {"length": seconds, "parts": {"guitar": [[time, lanes, hold, tick], ...], ...}}
   lanes is a bit mask. Guitar and bass: bits 0-4 are green, red, yellow, blue, orange and bit 5 is
   an open note. Drums: bit 0 is the kick and bits 1-4 are red, yellow, blue, green.
-  hold is the sustain in seconds (0 for a plain note).
+  hold is the sustain in seconds (0 for a plain note); tick is where it sits in the chart file
+  (what chc.fixes edits by).
 """
 import bisect
 import re
@@ -47,7 +48,7 @@ def _pack(hits: dict, clock: _Clock, min_hold: int) -> list:
     for tick in sorted(hits):
         lanes, length = hits[tick]
         hold = clock.sec(tick + length) - clock.sec(tick) if length >= min_hold else 0.0
-        out.append([round(clock.sec(tick), 3), lanes, round(hold, 3)])
+        out.append([round(clock.sec(tick), 3), lanes, round(hold, 3), tick])
     return out
 
 

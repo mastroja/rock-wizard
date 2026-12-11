@@ -1235,7 +1235,7 @@ async function loadScoreboard() {
     <div class="board-wrap"><table class="board"><thead><tr><th>Run</th><th>What it tried</th>${b.columns.map((c) =>
       `<th title="${c.higher ? "Higher" : "Lower"} is better">${esc(c.label)} ${c.higher ? "↑" : "↓"}</th>`).join("")}<th>How it played</th></tr></thead>
     <tbody>${b.rows.map((x) => `<tr class="${x.in_app ? "inapp" : ""}"><td>${x.run || ""}</td>
-      <td class="what">${esc(x.name)}${x.in_app ? ` <span class="chip accent">In the app</span>` : ""}</td>
+      <td class="what">${esc(x.name)}${x.model ? ` <span class="chip">${esc(x.model)}</span>` : ""}${x.in_app ? ` <span class="chip accent">In the app</span>` : ""}</td>
       ${b.columns.map((c) => cell(c, x.values[c.key])).join("")}<td class="faint">${played(x.ratings)}</td></tr>`).join("")}</tbody></table></div>`).join("")
     + `<p class="faint" style="margin-bottom:0">↑ higher is better, ↓ lower is better. Human-or-AI is how often a detector tells our chart from a human's: two human studios score ${Math.round(r.studios * 100)}%, so that is the target.</p>`;
 }
@@ -2822,8 +2822,11 @@ function homeTip() {
 const FRET_COLORS = ["#22c55e", "#ef4444", "#eab308", "#3b82f6", "#f97316"], DRUM_COLORS = ["#ef4444", "#eab308", "#3b82f6", "#22c55e"];
 const HW_AHEAD = 2.3;  // seconds of notes on screen
 let hw = null;
-function closeHighway() {
+const fixCount = (st) => Object.values(st.fix).reduce((n, m) => n + m.size, 0);
+function closeHighway(force = false) {
   if (!hw) return;
+  const n = fixCount(hw);
+  if (n && !force && !confirm(`You have ${n} unsaved fix${n === 1 ? "" : "es"}. Close without saving them?`)) return;
   cancelAnimationFrame(hw.raf);
   hw.audios.forEach((a) => { a.pause(); a.removeAttribute("src"); a.load(); });
   document.removeEventListener("keydown", hw.onKey);
@@ -2831,17 +2834,19 @@ function closeHighway() {
   hw = null;
 }
 async function openHighway(s) {
-  closeHighway(); stopPreview();
+  closeHighway(true); stopPreview();
   const el = document.createElement("div"); el.className = "hw";
   el.innerHTML = `<div class="hw-top"><div class="grow ellipsis"><b>${esc(s.title || s.name)}</b> <span class="faint">${esc(s.artist || "")}</span></div>
       <div class="tabs" id="hwparts"></div><button class="btn small" id="hwx">Close</button></div>
     <div class="hw-stage"><canvas></canvas><div class="hw-msg"><span class="spinner"></span></div></div>
+    <div class="hw-fix" id="hwfix" hidden></div>
     <div class="hw-ctl"><button class="btn primary" id="hwplay" disabled>Play</button><span id="hwtime" class="faint">0:00</span>
       <input type="range" id="hwseek" min="0" max="1" step="0.05" value="0" aria-label="Position in the song"><span id="hwlen" class="faint"></span></div>`;
   document.body.append(el);
-  const st = hw = { el, audios: [], raf: 0, playing: false, at: 0, t0: 0, part: "", notes: [], frame: 0 };
-  const msg = $(".hw-msg", el), cv = $("canvas", el), ctx = cv.getContext("2d");
-  $("#hwx", el).onclick = closeHighway;
+  // fix: per part, the fixes not saved yet (key -> edit); sel: the chord picked to fix; undo: earlier states
+  const st = hw = { el, audios: [], raf: 0, playing: false, at: 0, t0: 0, part: "", notes: [], frame: 0, fix: {}, sel: null, undo: [], geo: null };
+  const msg = $(".hw-msg", el), cv = $("canvas", el), ctx = cv.getContext("2d"), bar = $("#hwfix", el);
+  $("#hwx", el).onclick = () => closeHighway();
   let data;
   try { data = await api("/api/chart?" + qs({ folder: s.folder })); }
   catch (e) { msg.innerHTML = `<span class="chip red">${esc(e.message)}</span>`; return; }
@@ -2849,12 +2854,15 @@ async function openHighway(s) {
   const parts = ["guitar", "bass", "drums"].filter((k) => (data.parts[k] || []).length);
   if (!parts.length) { msg.innerHTML = `<span class="chip">This chart has no guitar, bass or drums part to show.</span>`; return; }
   msg.remove();
+  // every note remembers what it is in the chart file: "t<tick>", or "a<n>" for one added here
+  let added = 0;
+  parts.forEach((k) => { data.parts[k].forEach((n) => { n[4] = "t" + n[3]; }); st.fix[k] = new Map(); });
   const setPart = (k) => {
-    st.part = k; st.notes = data.parts[k];
+    st.part = k; st.notes = data.parts[k]; st.sel = null;
     $("#hwparts", el).innerHTML = parts.map((p) => `<button class="${p === k ? "on" : ""}" data-part="${p}">${p}</button>`).join("");
     $$("[data-part]", el).forEach((b) => b.onclick = () => setPart(b.dataset.part));
+    fixBar();
   };
-  setPart(parts[0]);
   const len = data.length, seek = $("#hwseek", el), play = $("#hwplay", el);
   seek.max = len; $("#hwlen", el).textContent = mmss(len);
   // every audio file of the song plays together; the first one that loads keeps the time
@@ -2869,20 +2877,127 @@ async function openHighway(s) {
     const a = st.audios[0];
     return a ? a.currentTime : st.at + (performance.now() - st.t0) / 1000;
   };
-  const pause = () => { st.at = now(); st.playing = false; st.audios.forEach((a) => a.pause()); play.textContent = "Play"; };
+  const pause = () => { st.at = now(); st.playing = false; st.audios.forEach((a) => a.pause()); play.textContent = "Play"; fixBar(); };
   const start = () => {
     if (st.at >= len - 0.2) st.at = 0;
+    st.sel = null;
     st.audios.forEach((a) => { try { a.currentTime = st.at; } catch (e) { /* not loaded yet */ } a.play().catch(() => {}); });
-    st.t0 = performance.now(); st.playing = true; play.textContent = "Pause";
+    st.t0 = performance.now(); st.playing = true; play.textContent = "Pause"; fixBar();
   };
   const toggle = () => (st.playing ? pause() : start());
   play.disabled = false; play.onclick = toggle;
   let dragging = false;
-  seek.oninput = () => { dragging = true; st.at = Number(seek.value); st.t0 = performance.now(); st.audios.forEach((a) => { try { a.currentTime = st.at; } catch (e) { /* not loaded yet */ } }); };
+  const goTo = (t) => { st.at = Math.max(0, Math.min(len, t)); st.t0 = performance.now(); st.audios.forEach((a) => { try { a.currentTime = st.at; } catch (e) { /* not loaded yet */ } }); };
+  seek.oninput = () => { dragging = true; goTo(Number(seek.value)); };
   seek.onchange = () => { dragging = false; };
+
+  // ---- tap-to-fix (the owner, on RockWizard's own charts): pause, tap a note, change its lanes ----
+  const drumsNow = () => st.part === "drums";
+  const LANE_KEYS = () => (drumsNow() ? [["Kick", "#f59e0b"], ["Red", DRUM_COLORS[0]], ["Yellow", DRUM_COLORS[1]], ["Blue", DRUM_COLORS[2]], ["Green", DRUM_COLORS[3]]]
+    : [["Green", FRET_COLORS[0]], ["Red", FRET_COLORS[1]], ["Yellow", FRET_COLORS[2]], ["Blue", FRET_COLORS[3]], ["Orange", FRET_COLORS[4]]]);
+  const selNote = () => (st.sel ? st.notes.find((n) => n[4] === st.sel) : null);
+  const snapshot = () => { st.undo.push({ part: st.part, notes: st.notes.map((n) => n.slice()), fix: new Map([...st.fix[st.part]].map(([k, v]) => [k, { ...v }])), sel: st.sel }); if (st.undo.length > 200) st.undo.shift(); };
+  const record = (n, mask) => {  // what the file note n becomes (mask 0: it goes)
+    const m = st.fix[st.part];
+    if (n[4][0] === "a") {
+      if (mask) m.set(n[4], { op: "add", time: n[0], mask }); else m.delete(n[4]);
+    } else if (mask === n[5]) m.delete(n[4]);  // back to how the chart has it
+    else m.set(n[4], mask ? { op: "set", tick: n[3], mask } : { op: "delete", tick: n[3] });
+  };
+  const setMask = (n, mask) => {
+    snapshot();
+    if (n[5] === undefined && n[4][0] === "t") n[5] = n[1];  // the chart's own lanes, to know when a fix is undone by hand
+    record(n, mask);
+    if (mask) n[1] = mask;
+    else { st.notes.splice(st.notes.indexOf(n), 1); st.sel = null; }
+    fixBar();
+  };
+  const addAt = (t, bit) => {
+    snapshot();
+    const n = [Math.round(t * 1000) / 1000, 1 << bit, 0, null, "a" + (++added)];
+    let i = 0; while (i < st.notes.length && st.notes[i][0] < n[0]) i++;
+    st.notes.splice(i, 0, n);
+    record(n, n[1]); st.sel = n[4]; fixBar();
+  };
+  const undo = () => {
+    const u = st.undo.pop(); if (!u) return;
+    if (u.part !== st.part) setPart(u.part);
+    data.parts[u.part].splice(0, data.parts[u.part].length, ...u.notes);
+    st.fix[u.part] = u.fix; st.sel = u.sel; fixBar();
+  };
+  const step = (dir) => {  // the next or previous chord, brought to just above the strike line
+    const base = selNote() ? selNote()[0] : now() + 0.5;
+    const list = dir > 0 ? st.notes.filter((n) => n[0] > base + 0.001) : st.notes.filter((n) => n[0] < base - 0.001);
+    const n = dir > 0 ? list[0] : list[list.length - 1];
+    if (!n) return;
+    st.sel = n[4]; goTo(n[0] - 0.5); fixBar();
+  };
+  const save = async () => {
+    const todo = parts.filter((k) => st.fix[k].size);
+    for (const k of todo) {
+      try {
+        const r = await post("/api/chart/fix", { folder: s.folder, part: k, edits: [...st.fix[k].values()] });
+        data.parts[k] = r.parts[k] || []; data.parts[k].forEach((n) => { n[4] = "t" + n[3]; });
+        st.fix[k] = new Map();
+        toast(`Saved ${r.fixes} fix${r.fixes === 1 ? "" : "es"} to ${k}. The old chart is in chart backups.`);
+      } catch (e) { toast(e.message); return; }
+    }
+    st.undo = []; st.sel = null; setPart(st.part);
+  };
+  function fixBar() {
+    if (!data.fixable) return;
+    const n = selNote(), count = fixCount(st), keys = LANE_KEYS();
+    const bit = (i) => (drumsNow() ? i : i);  // the buttons are in mask-bit order for both
+    bar.hidden = false;
+    bar.innerHTML = st.playing && !count ? `<span class="faint">Pause to fix notes.</span>`
+      : `${n ? `<div class="row wrap" style="gap:6px">${keys.map(([name, c], i) => `<button class="lanebtn${n[1] & (1 << bit(i)) ? " on" : ""}" data-lane="${i}" style="--c:${c}" title="${name} (${i + 1})">${name}</button>`).join("")}
+          <button class="btn small" id="fxdel" title="Delete">Delete</button></div>`
+        : `<span class="faint">${st.playing ? "" : "Tap a note to fix it, or an empty spot on a lane to add one. ← → step through notes."}</span>`}
+      <div class="row" style="gap:8px;margin-left:auto">${st.undo.length ? `<button class="btn small" id="fxundo">Undo</button>` : ""}
+        ${count ? `<button class="btn small primary" id="fxsave">Save ${count} fix${count === 1 ? "" : "es"}</button>` : ""}</div>`;
+    $$("[data-lane]", bar).forEach((b) => b.onclick = () => { const x = selNote(); if (x) setMask(x, x[1] ^ (1 << Number(b.dataset.lane))); });
+    const del = $("#fxdel", bar); if (del) del.onclick = () => { const x = selNote(); if (x) setMask(x, 0); };
+    const u = $("#fxundo", bar); if (u) u.onclick = undo;
+    const sv = $("#fxsave", bar); if (sv) sv.onclick = save;
+  }
+  setPart(parts[0]);
+  cv.addEventListener("pointerdown", (e) => {
+    if (!data.fixable || st.playing || !st.geo) return;
+    const g = st.geo, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (y < g.topY || y > g.strikeY + g.laneW * 0.3) return;
+    const k = g.far + (Math.min(y, g.strikeY) - g.topY) * (1 - g.far) / (g.strikeY - g.topY);
+    const dt = (1 / k - 1) * HW_AHEAD / (1 / g.far - 1), t = now() + dt;
+    const pos = ((x - g.cx) / (g.half * k) + 1) / 2;  // 0..1 across the board here
+    if (pos < 0 || pos > 1) { st.sel = null; fixBar(); return; }
+    const lane = Math.min(g.lanes - 1, Math.floor(pos * g.lanes));
+    // the chord whose gems are nearest the tap, within about a gem's height
+    let best = null;
+    for (const n of st.notes) {
+      if (n[0] < t - 0.4) continue;
+      if (n[0] > t + 0.4) break;
+      const dn = Math.max(0, n[0] - now()), d = Math.abs(g.Y(dn) - y);
+      if (d < Math.max(16, g.laneW * 0.3 * g.sc(dn)) && (!best || d < best[1])) best = [n, d];
+    }
+    if (best) st.sel = best[0][4];
+    else addAt(t, drumsNow() ? lane + 1 : lane);
+    fixBar();
+  });
+  cv.addEventListener("wheel", (e) => {  // scrub while paused
+    if (st.playing) return;
+    e.preventDefault(); goTo(now() - Math.sign(e.deltaY) * 0.12);
+  }, { passive: false });
   st.onKey = (e) => {
-    if (e.key === "Escape") closeHighway();
+    const typing = ["INPUT", "TEXTAREA"].includes(e.target.tagName);
+    if (e.key === "Escape") { if (st.sel) { st.sel = null; fixBar(); } else closeHighway(); }
     else if (e.key === " " && !["BUTTON", "INPUT"].includes(e.target.tagName)) { e.preventDefault(); toggle(); }
+    else if (data.fixable && !st.playing && !typing) {
+      const n = selNote();
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
+      else if (n && /^[1-5]$/.test(e.key)) setMask(n, n[1] ^ (1 << (Number(e.key) - 1)));
+      else if (n && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); setMask(n, 0); }
+    }
   };
   document.addEventListener("keydown", st.onKey);
 
@@ -2912,6 +3027,8 @@ async function openHighway(s) {
       ctx.beginPath(); ctx.moveTo(edge(-1, dt), Y(dt)); ctx.lineTo(edge(1, dt), Y(dt)); ctx.stroke();
     }
     const laneW = half * 2 / lanes, lit = new Array(lanes).fill(false);
+    st.geo = { strikeY, topY, far, half, cx, lanes, laneW, sc, Y };
+    const editing = data.fixable && !st.playing;
     const shown = [];
     for (let i = first(t - 12); i < st.notes.length && st.notes[i][0] <= t + HW_AHEAD; i++) {
       if (st.notes[i][0] + st.notes[i][2] >= t - 0.12) shown.push(st.notes[i]);
@@ -2919,32 +3036,40 @@ async function openHighway(s) {
     const bits = (mask) => { const out = []; for (let l = 0; l < lanes; l++) if (mask & (1 << (drums ? l + 1 : l))) out.push(l); return out; };
     const wide = (mask) => (drums ? mask & 1 : mask & 32);  // a kick or an open note: a bar across the board
     for (let i = shown.length - 1; i >= 0; i--) {  // far notes first, so near ones sit on top
-      const [nt, mask, hold] = shown[i], dt = nt - t, ls = bits(mask);
+      const [nt, mask, hold] = shown[i], dt = nt - t, ls = bits(mask), picked = editing && shown[i][4] === st.sel;
       if (hold > 0) {  // the tail of a held note
         const d1 = Math.max(dt, 0), d2 = Math.min(dt + hold, HW_AHEAD);
         if (d2 > d1) ls.forEach((l) => {
           const w1 = laneW * 0.13 * sc(d1), w2 = laneW * 0.13 * sc(d2);
           ctx.beginPath(); ctx.moveTo(X(l, d1) - w1, Y(d1)); ctx.lineTo(X(l, d1) + w1, Y(d1)); ctx.lineTo(X(l, d2) + w2, Y(d2)); ctx.lineTo(X(l, d2) - w2, Y(d2)); ctx.closePath();
           ctx.fillStyle = colors[l]; ctx.globalAlpha = dt <= 0 ? 1 : 0.75; ctx.fill(); ctx.globalAlpha = 1;
-          if (dt <= 0) lit[l] = true;
+          if (dt <= 0 && !editing) lit[l] = true;
         });
       }
       if (dt < -0.1) continue;
-      if (dt <= 0.02) { ls.forEach((l) => { lit[l] = true; }); if (wide(mask)) lit.fill(true); continue; }  // it has reached the line
-      ctx.globalAlpha = Math.min(1, (HW_AHEAD - dt) / 0.35);
-      const k = sc(dt), y = Y(dt);
+      if (dt <= 0.02 && !editing) { ls.forEach((l) => { lit[l] = true; }); if (wide(mask)) lit.fill(true); continue; }  // it has reached the line
+      const dd = Math.max(dt, 0);
+      ctx.globalAlpha = Math.min(1, (HW_AHEAD - dd) / 0.35);
+      const k = sc(dd), y = Y(dd);
       if (wide(mask)) {
         const bh = Math.max(3, laneW * 0.16 * k);
         ctx.fillStyle = drums ? "#f59e0b" : "#a855f7";
-        ctx.fillRect(edge(-1, dt), y - bh / 2, edge(1, dt) - edge(-1, dt), bh);
-        ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.fillRect(edge(-1, dt), y - bh / 2, edge(1, dt) - edge(-1, dt), Math.max(1, bh * 0.25));
+        ctx.fillRect(edge(-1, dd), y - bh / 2, edge(1, dd) - edge(-1, dd), bh);
+        ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.fillRect(edge(-1, dd), y - bh / 2, edge(1, dd) - edge(-1, dd), Math.max(1, bh * 0.25));
+        if (picked) { ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.strokeRect(edge(-1, dd) - 2, y - bh / 2 - 3, edge(1, dd) - edge(-1, dd) + 4, bh + 6); }
       }
       ls.forEach((l) => {
-        const rx = laneW * 0.4 * k, ry = rx * 0.55, x = X(l, dt);
+        const rx = laneW * 0.4 * k, ry = rx * 0.55, x = X(l, dd);
         ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fillStyle = colors[l]; ctx.fill();
         ctx.lineWidth = Math.max(1, 2 * k); ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.stroke();
         ctx.beginPath(); ctx.ellipse(x, y - ry * 0.12, rx * 0.5, ry * 0.5, 0, 0, 7); ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fill();
       });
+      if (picked) {  // the chord being fixed: a ring round the whole moment, empty lanes included
+        const rx = laneW * 0.46 * k, ry = rx * 0.6;
+        ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = "#fff";
+        for (let l = 0; l < lanes; l++) { ctx.beginPath(); ctx.ellipse(X(l, dd), y, rx, ry, 0, 0, 7); ctx.globalAlpha = ls.includes(l) ? 1 : 0.35; ctx.stroke(); }
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+      }
       ctx.globalAlpha = 1;
     }
     for (let l = 0; l < lanes; l++) {  // the targets on the strike line
