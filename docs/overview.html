@@ -132,10 +132,10 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   <h1>Rock<span>Wizard</span></h1>
   <p class="muted" style="font-size:18px">Pick a song and RockWizard writes a playable YARG chart for it: guitar, bass, drums and vocals, on every difficulty. It runs on a home PC, friends use it from their phones, and the charts land on the Steam Deck by themselves. This page lists what it does, how its models have improved, and what's next.</p>
   <div class="status">
-    <span class="pill live"><i></i>Training run 11 in progress</span>
-    <span class="pill"><i></i>Guitar 7 · Bass 5 · Drums 2 in the app</span>
+    <span class="pill live"><i></i>Tap-to-fix is live</span>
+    <span class="pill"><i></i>Blaze 3.1 · Quake 2.2 · Thunder 2.0 in the app</span>
     <span class="pill"><i></i>959 human charts to learn from</span>
-    <span class="pill"><i></i>As of Nov 18, 2026</span>
+    <span class="pill"><i></i>As of Dec 11, 2026</span>
   </div>
 </header>
 
@@ -231,7 +231,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   <div class="card chart">
     <h3 style="margin-bottom:6px">Guitar, model by model</h3>
     <p class="faint" style="margin-bottom:10px">Exact frets F1 on the same 39–41 test songs, with the human ceiling for scale.</p>
-    <svg viewBox="0 0 640 250" role="img" aria-label="Guitar exact frets F1 rose from 0.193 with Guitar 3 to 0.281 with Guitar 7; the human ceiling is 0.516">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Guitar exact frets F1 rose from 0.193 with Blaze 2.0 to 0.281 with Blaze 3.1; the human ceiling is 0.516">
       <g stroke="#2a2f57" stroke-width="1">
         <line x1="60" y1="200" x2="610" y2="200"/><line x1="60" y1="167.3" x2="610" y2="167.3"/><line x1="60" y1="134.5" x2="610" y2="134.5"/>
         <line x1="60" y1="101.8" x2="610" y2="101.8"/><line x1="60" y1="69.1" x2="610" y2="69.1"/><line x1="60" y1="36.4" x2="610" y2="36.4"/>
@@ -252,7 +252,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         <circle cx="580" cy="108" r="6" fill="#ff4ca8"/><text x="580" y="94">0.281</text>
       </g>
       <g fill="#a3a9d1" font-size="12.5" text-anchor="middle" font-family="Segoe UI, Figtree, sans-serif">
-        <text x="80" y="222">Guitar 3</text><text x="205" y="222">Guitar 4</text><text x="330" y="222">Guitar 5</text><text x="455" y="222">Guitar 6</text><text x="580" y="222">Guitar 7</text>
+        <text x="80" y="222">Blaze 2.0</text><text x="205" y="222">Blaze 2.1</text><text x="330" y="222">Blaze 2.2</text><text x="455" y="222">Blaze 3.0</text><text x="580" y="222">Blaze 3.1</text>
         <text x="80" y="239" fill="#7a80a8" font-size="11.5">Oct 25</text><text x="205" y="239" fill="#7a80a8" font-size="11.5">Oct 26</text><text x="330" y="239" fill="#7a80a8" font-size="11.5">Oct 26</text><text x="455" y="239" fill="#7a80a8" font-size="11.5">Nov 9</text><text x="580" y="239" fill="#7a80a8" font-size="11.5">Nov 10</text>
       </g>
     </svg>
@@ -260,21 +260,21 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 </section>
 
 <section>
-  <div class="sec-head"><h2>Every model the app has used</h2><p class="muted">Gains are measured on held-out test songs against the model before it.</p></div>
+  <div class="sec-head"><h2>Every model the app has used</h2><p class="muted">Each part has its own name: guitar Blaze, bass Quake, drums Thunder, beats Pulse. The first number goes up for a new network or training set, the second for tuning, a new output or a new stem. Gains are measured on held-out test songs against the model before it.</p></div>
   <div class="card table">
     <table>
       <thead><tr><th>Model</th><th>Since</th><th>What changed</th><th>Measured gain</th></tr></thead>
       <tbody>
-        <tr><td class="model">Guitar 1 · Bass 1 · Drums 1</td><td class="num">Oct 24</td><td>First learned models, replacing hand-written pitch rules. Beats 1 tracks beats and downbeats.</td><td>The start of learned charting</td></tr>
-        <tr><td class="model">Guitar 2 · Bass 2</td><td class="num">Oct 24</td><td>Decoding tuned on validation songs.</td><td>Thresholds set from data, not guesses</td></tr>
-        <tr><td class="model">Guitar 3 · Bass 3 · Drums 2</td><td class="num">Oct 25</td><td>v2 training set: bass learns from 734 songs instead of 252, using separated stems.</td><td>Guitar exact frets <span class="num">0.193</span>, bass <span class="num">0.455</span></td></tr>
-        <tr><td class="model">Guitar 4 · Bass 4</td><td class="num">Oct 26</td><td>Learns whether each note moves up, stays or moves down, the way charters follow a melody.</td><td><span class="up">Bass holds 0.584 → 0.676</span></td></tr>
-        <tr><td class="model">Guitar 5</td><td class="num">Oct 26</td><td>Learns how many frets each note has (chord size was the biggest guitar error).</td><td><span class="up">Exact frets 0.194 → 0.233</span></td></tr>
-        <tr><td class="model">Guitar Busy 1</td><td class="num">Oct 30</td><td>A side model for Rechart's Busier style that catches more fast notes.</td><td>An option, not the default</td></tr>
-        <tr><td class="model">Guitar 6</td><td class="num">Nov 9</td><td>A much bigger network that can look across the whole window for the same riff.</td><td><span class="up">Exact frets 0.233 → 0.271</span>, on time 0.862 → 0.877</td></tr>
-        <tr><td class="model">Guitar 7</td><td class="num">Nov 10</td><td>Hears the guitar stem from BS-RoFormer, a better separator.</td><td><span class="up">Exact frets 0.273 → 0.281</span>, on time 0.879 → 0.885</td></tr>
+        <tr><td class="model">Blaze 1.0 · Quake 1.0 · Thunder 1.0</td><td class="num">Oct 24</td><td>First learned models, replacing hand-written pitch rules. Pulse 1.0 tracks beats and downbeats.</td><td>The start of learned charting</td></tr>
+        <tr><td class="model">Blaze 1.1 · Quake 1.1</td><td class="num">Oct 24</td><td>Decoding tuned on validation songs.</td><td>Thresholds set from data, not guesses</td></tr>
+        <tr><td class="model">Blaze 2.0 · Quake 2.0 · Thunder 2.0</td><td class="num">Oct 25</td><td>v2 training set: bass learns from 734 songs instead of 252, using separated stems.</td><td>Guitar exact frets <span class="num">0.193</span>, bass <span class="num">0.455</span></td></tr>
+        <tr><td class="model">Blaze 2.1 · Quake 2.1</td><td class="num">Oct 26</td><td>Learns whether each note moves up, stays or moves down, the way charters follow a melody.</td><td><span class="up">Bass holds 0.584 → 0.676</span></td></tr>
+        <tr><td class="model">Blaze 2.2</td><td class="num">Oct 26</td><td>Learns how many frets each note has (chord size was the biggest guitar error).</td><td><span class="up">Exact frets 0.194 → 0.233</span></td></tr>
+        <tr><td class="model">Blaze Busy 1.0</td><td class="num">Oct 30</td><td>A side model for Rechart's Busier style that catches more fast notes.</td><td>An option, not the default</td></tr>
+        <tr><td class="model">Blaze 3.0</td><td class="num">Nov 9</td><td>A much bigger network that can look across the whole window for the same riff.</td><td><span class="up">Exact frets 0.233 → 0.271</span>, on time 0.862 → 0.877</td></tr>
+        <tr><td class="model">Blaze 3.1</td><td class="num">Nov 10</td><td>Hears the guitar stem from BS-RoFormer, a better separator.</td><td><span class="up">Exact frets 0.273 → 0.281</span>, on time 0.879 → 0.885</td></tr>
         <tr><td class="model">Charting 3</td><td class="num">Nov 17</td><td>Held notes tuned for each model through the app's own decoding.</td><td><span class="up">Guitar holds 0.528 → 0.728</span>: 68% of real holds caught, up from 38%</td></tr>
-        <tr><td class="model">Bass 5</td><td class="num">Nov 17</td><td>Hears the bass stem from BS-RoFormer.</td><td><span class="up">Exact frets 0.463 → 0.476</span>, melody shape 0.909 → 0.928</td></tr>
+        <tr><td class="model">Quake 2.2</td><td class="num">Nov 17</td><td>Hears the bass stem from BS-RoFormer.</td><td><span class="up">Exact frets 0.463 → 0.476</span>, melody shape 0.909 → 0.928</td></tr>
       </tbody>
     </table>
   </div>
@@ -305,6 +305,8 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         <li><b>Stereo guitar input</b><span>+0.005 exact frets: too small to be worth slower charting.</span></li>
         <li><b>Higher-quality and BS-RoFormer drum input</b><span>Right-pad F1 fell (0.772 → 0.746 on BS-RoFormer stems).</span></li>
         <li><b>Choosing the chord part or the riff per bar</b><span>Run 10: it chose correctly 84% of the time but charts came out the same (0.281 vs 0.283). Even perfect choices would only lift timing from 0.857 to 0.860.</span></li>
+        <li><b>Guitar and bass retrained on the bigger set, guitar with taps</b><span>Run 11: guitar found taps (0.158 F1) but its notes got worse (exact frets 0.245 vs 0.264), and bass came out even (0.462 vs 0.472).</span></li>
+        <li><b>Drums on the bigger network</b><span>Run 12: the network that lifted guitar the most scored 0.750 on drums against 0.765 for the smaller one.</span></li>
       </ul>
     </div>
   </div>
@@ -312,33 +314,30 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
 <section>
   <div class="card now">
-    <span class="tag">Now training · run 11</span>
-    <h2>Guitar and bass on the bigger set, and guitar learns taps</h2>
-    <p class="muted">Same recipes as Guitar 7 and Bass 5, trained from scratch on 959 songs instead of 790, so the extra data is the only change. Guitar also gets a tap output, so charts can have tap notes where human charters use them (tapping riffs and solos). Guitar finishes around 7:50 PM, bass around 11 PM, then both are compared with the app's models. Nothing switches over without a look at the numbers.</p>
+    <span class="tag">New in the app</span>
+    <h2>Tap to fix, and models with names</h2>
+    <p class="muted">Pause the note highway on one of RockWizard's charts, tap a note to change its lanes or delete it, or tap an empty spot to add one. Saving fixes Expert and remakes Hard, Medium and Easy from it, after backing up the old chart. Every fix is logged with the model that made the note, ready for learning from fixes later.</p>
     <div class="hopes">
-      <div><b>More songs, better notes</b><span>About a fifth more charts to learn from, many of them newer styles. Hoping exact frets climb past 0.281 without losing timing.</span></div>
-      <div><b>Tap notes</b><span>A new note type for our charts. Partway through training it already finds taps at 0.43 F1 on validation songs, up from 0.</span></div>
-      <div><b>Bass from more variety</b><span>15 more bass charts plus fresher stems. Hoping to edge past 0.476 exact frets.</span></div>
+      <div><b>Fix as you play</b><span>Owner only, and only on RockWizard's own charts. Human charts can't be changed.</span></div>
+      <div><b>A fixed chart stays fixed</b><span>It counts as hand-edited, so Update charts leaves it alone.</span></div>
+      <div><b>Names, not numbers</b><span>Guitar 7, Bass 5, Drums 2 and Beats 1 are now Blaze 3.1, Quake 2.2, Thunder 2.0 and Pulse 1.0.</span></div>
     </div>
   </div>
 </section>
 
 <section>
-  <div class="sec-head"><h2>What's next</h2><p class="muted">Training runs one at a time on the graphics card, in this order.</p></div>
+  <div class="sec-head"><h2>What's next</h2><p class="muted">Training runs one at a time on the graphics card, in this order. Bigger networks and more training on the same charts stopped paying off, so new parts come first.</p></div>
   <div class="road">
-    <div class="active"><div><b>Guitar and bass on the bigger set, with taps</b><span>Run 11, in progress. If it wins, charts start getting tap notes.</span></div><em>In progress</em></div>
-    <div><div><b>Drums with the bigger network</b><span>The network that lifted guitar the most (Guitar 6), applied to drums.</span></div><em>Next</em></div>
-    <div><div><b>Rhythm guitar part</b><span>A second guitar part for songs with a rhythm guitar. 25 human charts to start from.</span></div><em>Planned</em></div>
-    <div><div><b>Keys</b><span>A keyboard part for songs with piano or synth. 52 human charts to start from.</span></div><em>Planned</em></div>
+    <div class="active"><div><b>Keys</b><span>A keyboard part for songs with piano or synth. 52 human charts to start from, and run 12 already made the stereo stems it needs.</span></div><em>Next</em></div>
+    <div><div><b>Taps on Blaze 3.1</b><span>A small tap output added on top of guitar that leaves its notes exactly as they are, since a separate tap model cost note accuracy.</span></div><em>Planned</em></div>
+    <div><div><b>Rhythm guitar part</b><span>A second guitar part for songs with a rhythm guitar. Only 25 human charts to start from.</span></div><em>Planned</em></div>
     <div><div><b>Note-by-note writer</b><span>A model that writes each note knowing the ones before it, the way a charter does, to close more of the gap to the ceiling.</span></div><em>Later</em></div>
   </div>
   <div class="twocol">
     <div class="card">
       <h3 style="margin-bottom:12px">App features planned</h3>
       <ul class="list">
-        <li><b>Tap to fix</b><span>Fix a wrong note right on the note highway.</span></li>
-        <li><b>Learn from fixes</b><span>Those fixes become training data, so the models learn your taste.</span></li>
-        <li><b>Steam Deck scores</b><span>Finish the Deck's side of the score sync so Deck plays count too.</span></li>
+        <li><b>Learn from fixes</b><span>Once there are a few hundred tap fixes, they become training data so the models learn your taste.</span></li>
       </ul>
     </div>
     <div class="card">
@@ -351,7 +350,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   </div>
 </section>
 
-<footer>Numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Nov 18, 2026. Test songs never take part in training or tuning.</footer>
+<footer>Numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026. Test songs never take part in training or tuning.</footer>
 </div>
 </body>
 </html>
