@@ -281,6 +281,21 @@ def merge_devices() -> int:
         return n
 
 
+TUNNEL_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "cf-ray", "tailscale-funnel-request")
+
+
+def via_tunnel(request: Request) -> bool:
+    """A tunnel (Cloudflare Tunnel, Tailscale Funnel) hands outside visitors to the app from this
+    PC itself, but marks them with a forwarding header."""
+    return any(h in request.headers for h in TUNNEL_HEADERS)
+
+
+def is_local(request: Request) -> bool:
+    """Only someone sitting at this PC: a loopback connection that no tunnel passed on."""
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1", "localhost") and not via_tunnel(request)
+
+
 def device_of(request: Request) -> dict | None:
     """The device record for this request; None on the PC itself (always the owner)."""
     return getattr(request.state, "device", None)
@@ -355,7 +370,7 @@ def _track_device(request: Request) -> tuple[dict, str | None]:
             else "Mac" if "Macintosh" in agent else "Windows" if "Windows" in agent else "Browser"
         # the phone that was already paired before devices were tracked is the owner's
         paired_before = request.cookies.get("rw_key") == cfg["pair_key"] and not request.query_params.get("key")
-        first_owner = paired_before and not any(x.get("owner") for x in devs.values())
+        first_owner = paired_before and not via_tunnel(request) and not any(x.get("owner") for x in devs.values())
         devs[did] = d = {"name": cfg.get("charter", "") if first_owner else "", "owner": first_owner,
                          "kind": kind, "first": now, "last": now}
         save_config(cfg)
@@ -373,15 +388,17 @@ _people = {"t": 0.0, "added": {}, "songs": []}  # every song, and who added it, 
 
 @app.middleware("http")
 async def access(request: Request, call_next):
-    host = request.client.host if request.client else ""
-    local = host in ("127.0.0.1", "::1", "localhost")
+    local = is_local(request)
     key = request.query_params.get("key") or request.cookies.get("rw_key")
     if not local and key != cfg["pair_key"]:
         if request.url.path.startswith("/api/"):
-            return JSONResponse({"error": "This device isn't paired. Scan the QR code in RockWizard's Settings."},
+            return JSONResponse({"error": "This device isn't paired. Scan the invite code from RockWizard's Backstage."},
                                 status_code=401)
-        return HTMLResponse("<h2 style='font-family:system-ui;padding:24px'>RockWizard: this device isn't paired."
-                            "<br>Open Settings &rarr; Phone in RockWizard on your PC and scan the QR code.</h2>",
+        return HTMLResponse("<div style='font-family:system-ui;padding:24px;max-width:560px'>"
+                            "<h2>RockWizard: this device isn't paired yet</h2>"
+                            "<p>Ask the host to show the invite code (Backstage &rarr; Invite) and scan it with your camera.</p>"
+                            "<p style='color:#666'>On the PC that runs RockWizard, open "
+                            "<a href='http://localhost:8765'>localhost:8765</a> instead.</p></div>",
                             status_code=401)
     new_id = None
     if not local:
@@ -389,10 +406,11 @@ async def access(request: Request, call_next):
     else:
         _seen["pc"] = time.time()
     response = await call_next(request)
+    https = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
     if not local and request.query_params.get("key") == cfg["pair_key"]:
-        response.set_cookie("rw_key", cfg["pair_key"], max_age=10 * 365 * 86400, samesite="lax")
+        response.set_cookie("rw_key", cfg["pair_key"], max_age=10 * 365 * 86400, samesite="lax", secure=https)
     if new_id:
-        response.set_cookie(DEVICE_COOKIE, new_id, max_age=10 * 365 * 86400, samesite="lax")
+        response.set_cookie(DEVICE_COOKIE, new_id, max_age=10 * 365 * 86400, samesite="lax", secure=https)
     return response
 
 
@@ -1236,8 +1254,8 @@ SETTING_KEYS = ("songs_dir", "live_dir", "tidy_dir", "charter", "clonehero_exe",
 
 @app.get("/api/settings")
 def get_settings(request: Request):
-    local = request.client and request.client.host in ("127.0.0.1", "::1")
-    return {k: cfg.get(k, "") for k in SETTING_KEYS} | {"local": bool(local), "error_off": bool(cfg.get("error_off"))}
+    return {k: cfg.get(k, "") for k in SETTING_KEYS} | {"local": is_local(request), "error_off": bool(cfg.get("error_off")),
+                                                        "public_url": cfg.get("public_url", "")}
 
 
 @app.post("/api/settings")
@@ -1284,23 +1302,49 @@ def lan_addresses() -> list[str]:
                 addrs.add(ip)
     except OSError:
         pass
-    # Tailscale addresses (100.64.0.0/10) first: they work away from home
-    return sorted(addrs, key=lambda ip: (not ip.startswith("100."), ip))
+    # home network first, then Tailscale (100.64.0.0/10), which also works away from home
+    return sorted(addrs, key=lambda ip: (is_tailscale(ip), ip))
+
+
+def is_tailscale(ip: str) -> bool:
+    import ipaddress
+    try:
+        return ipaddress.ip_address(ip) in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return False
 
 
 @app.get("/api/pairing")
 def pairing(request: Request):
+    """Pairing links and QR codes: one for the home Wi-Fi, one for Tailscale when this PC is on it."""
     require_owner(request)
     import io
     import qrcode
     import qrcode.image.svg
-    urls = [f"http://{ip}:{PORT}/?key={cfg['pair_key']}" for ip in lan_addresses()]
-    svg = ""
-    if urls:
+
+    def qr(url):
         buf = io.BytesIO()
-        qrcode.make(urls[0], image_factory=qrcode.image.svg.SvgPathImage, box_size=10).save(buf)
-        svg = buf.getvalue().decode()
-    return {"urls": urls, "qr": svg}
+        qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=10).save(buf)
+        return buf.getvalue().decode()
+
+    ips = lan_addresses()
+    url = lambda ip: f"http://{ip}:{PORT}/?key={cfg['pair_key']}"
+    codes = []
+    public = (cfg.get("public_url") or "").rstrip("/")
+    if public:  # a web address of its own (a tunnel): one code that works anywhere
+        link = f"{public}/?key={cfg['pair_key']}"
+        return {"urls": [link], "qr": qr(link), "public": public,
+                "codes": [{"kind": "public", "label": "Anywhere", "url": link, "qr": qr(link),
+                           "hint": "Works on any phone, at home or away. Nothing to install."}]}
+    home = [ip for ip in ips if not is_tailscale(ip)]
+    ts = [ip for ip in ips if is_tailscale(ip)]
+    if home:
+        codes.append({"kind": "wifi", "label": "On your Wi-Fi", "url": url(home[0]), "qr": qr(url(home[0])),
+                      "hint": "For anyone on your home Wi-Fi."})
+    if ts:
+        codes.append({"kind": "tailscale", "label": "Anywhere, with Tailscale", "url": url(ts[0]), "qr": qr(url(ts[0])),
+                      "hint": "For phones signed in to your Tailscale. Works at home and away, so use this one for your own phone."})
+    return {"urls": [url(ip) for ip in ips], "qr": codes[0]["qr"] if codes else "", "codes": codes}
 
 
 @app.post("/api/pairing/reset")
@@ -1361,6 +1405,56 @@ def sync_rescan(request: Request):
         return {"ok": True}
     except Exception as e:
         raise HTTPException(400, f"Couldn't reach Syncthing ({e.__class__.__name__})")
+
+
+def _suspend_pc():
+    """Put Windows to sleep (not hibernate). Needs the shutdown privilege switched on first."""
+    import ctypes
+    from ctypes import wintypes
+    advapi, k32 = ctypes.windll.advapi32, ctypes.windll.kernel32
+
+    class LUID(ctypes.Structure):
+        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+    class LUID_AND_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("Luid", LUID), ("Attributes", wintypes.DWORD)]
+
+    class TOKEN_PRIVILEGES(ctypes.Structure):
+        _fields_ = [("PrivilegeCount", wintypes.DWORD), ("Privileges", LUID_AND_ATTRIBUTES * 1)]
+
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(LUID)]
+    advapi.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(TOKEN_PRIVILEGES),
+                                             wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    tok = wintypes.HANDLE()
+    if advapi.OpenProcessToken(k32.GetCurrentProcess(), 0x0020 | 0x0008, ctypes.byref(tok)):  # adjust + query
+        luid = LUID()
+        advapi.LookupPrivilegeValueW(None, "SeShutdownPrivilege", ctypes.byref(luid))
+        tp = TOKEN_PRIVILEGES(1, (LUID_AND_ATTRIBUTES * 1)(LUID_AND_ATTRIBUTES(luid, 0x2)))  # enabled
+        advapi.AdjustTokenPrivileges(tok, False, ctypes.byref(tp), 0, None, None)
+        k32.CloseHandle(tok)
+    # SetSuspendState(hibernate=False, force=False, disable wake events=False)
+    ctypes.windll.powrprof.SetSuspendState(False, False, False)
+
+
+@app.post("/api/pc/sleep")
+async def pc_sleep(req: Request):
+    """Owner only: put this PC to sleep. RockWizard and rockwizard.org are offline until it wakes."""
+    require_owner(req)
+    b = await req.json() if (await req.body()) else {}
+    st = status()
+    why = []
+    if st["busy"] or st["queued"]:
+        why.append("a chart is being made")
+    if (st.get("training") or {}).get("running") and not (ROOT / "data" / "v3" / "PAUSE").exists():
+        why.append("training is running")
+    if why and not b.get("force"):
+        raise HTTPException(409, f"Not sleeping: {' and '.join(why)}. Sleep anyway?")
+    if not b.get("dry_run"):
+        social.log("sleep", who(req), "put the PC to sleep")
+        threading.Timer(1.5, _suspend_pc).start()  # let this reply reach the phone first
+    return {"sleeping": True, "dry_run": bool(b.get("dry_run"))}
 
 
 @app.get("/api/status")
@@ -2260,7 +2354,7 @@ _uvicorn = None  # the running uvicorn.Server, so /api/server/stop can end it cl
 @app.post("/api/server/stop")
 def server_stop(request: Request):
     """Stop the server (only from this PC: a phone couldn't start it again). Any running job ends too."""
-    if not request.client or request.client.host not in ("127.0.0.1", "::1"):
+    if not is_local(request):
         raise HTTPException(403, "The server can only be stopped from the PC")
     if _uvicorn is None:
         raise HTTPException(400, "This server wasn't started by RockWizard")

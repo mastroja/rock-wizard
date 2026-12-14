@@ -1357,6 +1357,20 @@ async function renderSettings() {
     if (!confirm("Forget this device? It stays connected, but asks for a name again next time.")) return;
     await api(`/api/devices/${b.dataset.forget}`, { method: "DELETE" }); renderSettings();
   });
+  $("#phone").insertAdjacentHTML("beforebegin", `<div class="card"><h2>This PC</h2>
+    <div class="row wrap" style="gap:12px"><div class="grow muted">Put the PC to sleep from here or from your phone.
+      RockWizard${S.settings.public_url ? " and " + esc(S.settings.public_url.replace(/^https?:\/\//, "")) : ""} stay offline until it wakes.</div>
+      <button class="btn" id="pcsleep">Put PC to sleep</button></div></div>`);
+  $("#pcsleep").onclick = async () => {
+    if (!confirm("Put the PC to sleep? RockWizard goes offline for everyone until the PC wakes up.")) return;
+    let r;
+    try { r = await post("/api/pc/sleep", {}); }
+    catch (e) {
+      if (!/Sleep anyway/.test(e.message) || !confirm(e.message)) { if (!/Sleep anyway/.test(e.message)) toast(e.message); return; }
+      try { r = await post("/api/pc/sleep", { force: true }); } catch (e2) { toast(e2.message); return; }
+    }
+    if (r && r.sleeping) toast("Going to sleep. Good night!");
+  };
   if (desk()) {
     $("#phone").insertAdjacentHTML("beforebegin", `<div class="card"><h2>Server</h2>
       <div class="row wrap" style="gap:12px"><div class="grow"><span class="chip green">Running</span>
@@ -1382,7 +1396,7 @@ async function renderSettings() {
   }
   const p = await api("/api/pairing");
   $("#phone").innerHTML = `<h2>Phones</h2>
-    <p style="margin-top:0">To bring a phone in, open <a href="#party" id="toinvite">Backstage &rarr; Invite</a> and scan the code. At home this works over Wi-Fi; away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both.</p>
+    <p style="margin-top:0">To bring a phone in, open <a href="#party" id="toinvite">Backstage &rarr; Invite</a> and scan the code. ${p.public ? `RockWizard is online at <b>${esc(p.public.replace(/^https?:\/\//, ""))}</b>, so the code works anywhere.` : "At home this works over Wi-Fi; away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both."}</p>
     ${p.urls.length ? "" : `<p class="faint">No network address found for this PC right now.</p>`}
     ${local ? `<button class="btn small" id="newkey">New pairing key (unpairs every phone)</button>` : ""}`;
   $("#toinvite").onclick = () => { partyTab = "invite"; };
@@ -2790,24 +2804,27 @@ const HOME_STEPS = `<ol class="steps"><li><b>iPhone:</b> in Safari tap <b>Share<
   <li><b>Android:</b> in Chrome tap the <b>&#8942;</b> menu, then <b>Add to Home screen</b>.</li></ol>`;
 async function inviteHTML() {
   const inv = await api("/api/invite");
+  const codes = inv.codes || [];
   return `<div class="card"><h2>Bring a friend in</h2>
-      ${inv.qr ? `<div class="row wrap" style="align-items:flex-start;gap:20px"><div class="qr">${inv.qr}</div>
-        <div class="grow" style="min-width:220px"><p style="margin-top:0">They scan this with their phone's camera, type their name, and they're in. Songs they add carry their name.</p>
-          <p class="faint">They need to be on your Wi-Fi, or on your Tailscale network away from home.</p>
-          <button class="btn primary" id="qrbig">Show it big</button></div></div>`
+      ${codes.length ? `<p style="margin-top:0">They scan a code with their phone's camera, type their name, and they're in. Songs they add carry their name.</p>
+        <div class="row wrap" style="align-items:flex-start;gap:24px">${codes.map((c, i) => `<div class="invcode">
+          <div class="qr" data-i="${i}">${c.qr}</div><b>${esc(c.label)}</b>
+          <p class="faint" style="margin:4px 0 10px">${esc(c.hint)}</p>
+          <button class="btn primary small showbig" data-i="${i}">Show it big</button></div>`).join("")}</div>
+        ${codes.some((c) => c.kind !== "wifi") ? "" : `<p class="faint">To join from away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both.</p>`}`
       : owner() ? `<p class="muted">No network address found for this PC, so there's no code to show.</p>`
       : `<p style="margin:0">Ask <b>${esc(inv.owner)}</b> to open <b>Backstage → Invite</b> and show the code. Only the host can let new people in.</p>`}</div>
     <div class="card"><h2>Put RockWizard on your home screen</h2>
       <p class="faint" style="margin-top:0">${standalone() ? "You're already using it from your home screen." : "It opens full screen with its own icon, like any other app."}</p>${HOME_STEPS}</div>`;
 }
 function wireInvite(body) {
-  const b = $("#qrbig", body);
-  if (b) b.onclick = () => {
+  body.querySelectorAll(".showbig").forEach((b) => b.onclick = () => {
+    const box = b.closest(".invcode");
     const el = document.createElement("div"); el.className = "qrbig";
-    el.innerHTML = `<h1>Scan to join RockWizard</h1><div class="qr">${$(".qr", body).innerHTML}</div><p class="muted">Point your phone's camera at the code. Tap anywhere to close.</p>`;
+    el.innerHTML = `<h1>Scan to join RockWizard</h1><div class="qr">${$(".qr", box).innerHTML}</div><p class="muted">${esc($("b", box).textContent)}. Point your phone's camera at the code. Tap anywhere to close.</p>`;
     el.onclick = () => el.remove();
     document.body.append(el);
-  };
+  });
 }
 // a nudge on phones that are still using it in the browser
 function homeTip() {
