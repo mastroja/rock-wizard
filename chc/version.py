@@ -51,6 +51,8 @@ def fields(c: dict) -> dict:
         out["chc_bass_stems"] = c["bass_stems"]
     if c.get("vocals"):
         out["chc_vocals"] = VOCALS
+    if c.get("skip"):
+        out["chc_skip"] = " ".join(c["skip"])  # instruments the song doesn't have
     named = [registered(t)["name"] if registered(t) else f"{k} {t}" for k, t in
              (x.split(":", 1) for x in out["chc_models"].split())]
     out["chc_names"] = ", ".join(named + [f"Charting {ENGINE}"])

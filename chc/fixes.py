@@ -8,6 +8,11 @@ orange and bit 5 an open note; drums bit 0 is the kick and bits 1-4 red, yellow,
   {"op": "delete", "tick": t}             the chord on tick t goes
   {"op": "add", "time": s, "mask": m}     a new chord at s seconds, on the nearest 16th or
                                           12th-of-a-beat (merged into a chord already there)
+  {"op": "ok", "tick": t}                 the chord on tick t is right as it is (a check spot)
+  {"op": "ok", "time": s}                 no note belongs here (a check spot the model nearly filled)
+
+Any edit may say which check spot it came from ("spot": note, frets or missing, chc.spots). "ok"
+changes nothing in the chart; when every edit is one, the chart file isn't touched at all.
 
 Everything else in the Expert part stays message for message (star power, solos, hammer-on, tap
 and tom markers); Hard, Medium and Easy are made again from the fixed Expert, the way Rechart's
@@ -15,9 +20,9 @@ and tom markers); Hard, Medium and Easy are made again from the fixed Expert, th
 and checked before it replaces it. The chart then differs from the kept original, so the app
 counts it as changed by hand (library.hand_edited) and Update charts leaves it alone.
 
-Every fix is appended to data/fixes.jsonl with the model that made the part, so the models can
-learn from fixes later. Nothing reads that log for training yet, and RockWizard's own charts are
-never training data."""
+Every fix and check is appended to data/fixes.jsonl with the model that made the part, so the
+models can learn from them later. Only those moments, which a person looked at, may become training
+data: the rest of RockWizard's own charts never is."""
 import json
 import time
 from pathlib import Path
@@ -89,7 +94,41 @@ def chords(track, drums: bool, opens: bool) -> dict:
     return out
 
 
-def _with_expert(track, name: str, expert: dict, drums: bool, opens: bool) -> mido.MidiTrack:
+def changed_by_hand(folder: Path, inst: str | None = None) -> bool:
+    """Whether the Expert notes of an instrument (any of them when inst is None) differ from what the
+    app wrote. Unlike library.hand_edited it looks at the notes, not the file: a rechart rewrites
+    the file in another order without anyone having touched a note."""
+    folder = Path(folder)
+    if (folder / "notes.chart").exists():  # saved from an editor
+        return library.is_ours(folder)
+    kept, mid = library.original_of(folder), folder / "notes.mid"
+    if not kept or not mid.exists():
+        return False
+
+    def parts(path):
+        out = {}
+        for tr in mido.MidiFile(str(path), clip=True).tracks:
+            for i in rechart.INSTS:
+                if tr.name.strip().upper() == rechart.TRACK[i]:
+                    drums = i == "drums"
+                    out[i] = {t: sorted(n) for t, n in chords(tr, drums, rechart._has_opens(tr)).items()}
+        return out
+    now, was = parts(mid), parts(kept)
+    # a part missing from the kept copy was never written by the app (charted by hand, then kept)
+    return any(i in now and i in was and now[i] != was[i] for i in ([inst] if inst else rechart.INSTS))
+
+
+def _no_overlap(expert: dict) -> None:
+    """A held note ends before the next one on the same lane (a note added during a hold)."""
+    last = {}  # note -> the tick it started on last
+    for tick in sorted(expert):
+        for n in expert[tick]:
+            if n in last and expert[last[n]][n] > tick:
+                expert[last[n]][n] = max(last[n] + 1, tick - chart.GRID)
+            last[n] = tick
+
+
+def _with_expert(track, name: str, expert: dict, drums: bool, opens: bool, toms=()) -> mido.MidiTrack:
     """The track with its Expert lane notes replaced by `expert`; every other message as it was."""
     msgs = [(tick, m) for tick, m in rechart._abs(track)
             if m.type not in ("track_name", "end_of_track")
@@ -97,6 +136,9 @@ def _with_expert(track, name: str, expert: dict, drums: bool, opens: bool) -> mi
     for a, notes in expert.items():
         for n, b in notes.items():
             msgs += [(a, mido.Message("note_on", note=n, velocity=100)), (max(b, a + 1), mido.Message("note_off", note=n, velocity=0))]
+    for tick, lane in toms:  # new hits on a tom; without the marker they'd be cymbals
+        note = chart.TOM_MARK[lane]
+        msgs += [(tick, mido.Message("note_on", note=note, velocity=100)), (tick + 1, mido.Message("note_off", note=note, velocity=0))]
     msgs.sort(key=lambda e: (e[0], 0 if e[1].type == "note_off" or (e[1].type == "note_on" and not e[1].velocity) else 1))
     tr, last = mido.MidiTrack([mido.MetaMessage("track_name", name=name, time=0)]), 0
     for tick, m in msgs:
@@ -106,18 +148,23 @@ def _with_expert(track, name: str, expert: dict, drums: bool, opens: bool) -> mi
     return tr
 
 
-def apply(folder: Path, inst: str, edits: list, by: str) -> dict:
-    """Make the fixes and save the chart. Returns {"fixes": how many, "backup": folder}."""
+def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True) -> dict:
+    """Make the fixes and save the chart. Returns {"fixes": how many, "backup": folder}.
+    record=False for fixes nobody looked at (a check's suggested fix): they stay out of
+    data/fixes.jsonl, so they can never become training data. An "add" may say how long the note
+    is held ("hold", seconds) and, on drums, which of its lanes are toms ("toms", a mask)."""
     folder = Path(folder)
     if inst not in INSTS:
         raise Refused("Pick guitar, bass or drums")
-    if not edits:
+    oks = [e for e in edits if e.get("op") == "ok"]
+    edits = [e for e in edits if e.get("op") != "ok"]
+    if not edits and not oks:
         raise Refused("No fixes to save")
     mid, track, tm = _read(folder, inst)
     name, drums, opens = rechart.TRACK[inst], inst == "drums", rechart._has_opens(track)
     expert = chords(track, drums, opens)
     plain = 1  # what RockWizard writes for a note with no sustain
-    log = []
+    log, toms = [], set()
     for e in edits:
         op = e.get("op")
         if op == "add":
@@ -135,19 +182,45 @@ def apply(folder: Path, inst: str, edits: list, by: str) -> dict:
         if mask >> (5 if drums else 6):
             raise Refused("That isn't a lane on this part")
         if op == "add":
+            if drums:  # only lanes that are new here: a hit already there keeps what it is
+                toms |= {(tick, lane) for lane in chart.TOM_MARK if e.get("toms", 0) & (1 << lane) and not before & (1 << lane)}
             mask |= before
         old = expert.get(tick, {})
         if not mask:
             expert.pop(tick, None)
         else:
             end = max(old.values(), default=tick + plain)
+            if op == "add" and not old and e.get("hold"):
+                end = max(end, int(tm.raw_tick(float(e["time"]) + float(e["hold"]))))
             keep = {n: b for n, b in old.items() if (1 << _bit(n, drums, opens)) & mask}
             have = {_bit(n, drums, opens) for n in keep}
             keep |= {_note(b): end for b in range(6) if mask & (1 << b) and b not in have}
             expert[tick] = keep
-        log.append({"op": op, "tick": tick, "time": round(tm.time(tick), 3), "before": before, "after": mask})
+        log.append({"op": op, "tick": tick, "time": round(tm.time(tick), 3), "before": before, "after": mask,
+                    "spot": e.get("spot") or ""})
+    for e in oks:  # checked and right as it is (after the fixes above)
+        if "tick" in e:
+            tick = int(e["tick"])
+            if tick not in expert:
+                raise Refused("A note you checked isn't in the chart any more. Close the highway and open it again.")
+        else:
+            tick = _snap(tm, float(e["time"]))
+        mask = _mask(expert.get(tick, {}), drums, opens)
+        log.append({"op": "ok", "tick": tick, "time": round(tm.time(tick), 3), "before": mask, "after": mask,
+                    "spot": e.get("spot") or ""})
+    if edits:
+        _no_overlap(expert)
+    saved = _save(folder, mid, track, name, inst, expert, drums, opens, tm, toms) if edits else None
+    if record:
+        _log(folder, inst, by, log)
+    return {"fixes": len(edits), "checked": len(oks), "backup": str(saved) if saved else ""}
+
+
+def _save(folder: Path, mid, track, name: str, inst: str, expert: dict, drums: bool, opens: bool, tm,
+          toms=()) -> Path:
+    """Write the fixed Expert part (Hard, Medium and Easy made again from it); returns the backup."""
     # Hard, Medium and Easy again, from the fixed Expert
-    fixed = _with_expert(track, name, expert, drums, opens)
+    fixed = _with_expert(track, name, expert, drums, opens, toms)
     timed = (rechart._hand_hits if drums else rechart._hand_fretted)(fixed, tm)
     built = chart.by_difficulty(timed, tm, chart.drum_notes if drums else chart.guitar_notes, inst) if timed else {}
     ev = chart._events({lv: built[lv] for lv in rechart.DIFFS[1:] if lv in built}, drums=drums)
@@ -168,6 +241,11 @@ def apply(folder: Path, inst: str, edits: list, by: str) -> dict:
         part.unlink(missing_ok=True)
         raise
     part.replace(folder / "notes.mid")
+    return saved
+
+
+def _log(folder: Path, inst: str, by: str, log: list) -> None:
+    drums = inst == "drums"
     ini = tidy.read_ini(folder)
     models = dict(x.split(":", 1) for x in ini.get("chc_models", "").split() if ":" in x)
     head = {"t": round(time.time(), 1), "folder": folder.name, "artist": ini.get("artist", ""), "title": ini.get("name", ""),
@@ -177,4 +255,3 @@ def apply(folder: Path, inst: str, edits: list, by: str) -> dict:
     with LOG.open("a", encoding="utf-8") as f:
         for row in log:
             f.write(json.dumps(head | row) + "\n")
-    return {"fixes": len(log), "backup": str(saved)}

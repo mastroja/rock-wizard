@@ -27,6 +27,8 @@ def main():
     rows = [json.loads(line) for line in feedback.LOG.read_text(encoding="utf-8").splitlines() if line.strip()]
     latest, notes = {}, {}
     for r in rows:  # oldest first, so later ratings replace earlier ones
+        if r.get("edited"):  # rated after hand fixes: partly about the fixes, not the model
+            continue
         if r["inst"]:
             tag = dict(m.split(":", 1) for m in r["models"].split()).get(r["inst"], "") if r["models"] else ""
             latest[(r["song"], r["inst"], tag)] = r["rating"]

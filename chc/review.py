@@ -10,6 +10,7 @@ with times where they apply, so a human knows exactly where to look.
 publish() moves a reviewed song into the live folder (where Syncthing picks it up), backing up
 an earlier RockWizard version of the same song first and refusing to sit next to a human chart.
 """
+import hashlib
 import re
 import shutil
 import subprocess
@@ -30,6 +31,9 @@ class Finding:
     level: str            # "red", "yellow" or "info"
     text: str
     times: list = field(default_factory=list)  # (start_s, end_s) spots to look at
+    kind: str = ""        # "phantom", "missed", "tempo", "levels" or "": what the app can offer to do
+    inst: str = ""        # the instrument it's about
+    key: str = ""         # to remember one the person said is fine (song.ini chc_checks_ok)
 
 
 @dataclass
@@ -42,8 +46,9 @@ class Report:
         levels = {f.level for f in self.findings}
         return "red" if "red" in levels else "yellow" if "yellow" in levels else "green"
 
-    def add(self, level, text, times=None):
-        self.findings.append(Finding(level, text, list(times or [])))
+    def add(self, level, text, times=None, kind="", inst=""):
+        key = hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+        self.findings.append(Finding(level, text, list(times or []), kind, inst, key))
 
 
 def _decode_mono(path: Path, sr: int = 8000) -> np.ndarray:
@@ -130,11 +135,11 @@ def check(folder: Path, live_dir: Path | None = None) -> Report:
     if len(bpms) > 1 and ticks[1] <= tpq:
         ticks, bpms = ticks[1:], bpms[1:]
     if bpms and (min(bpms) < 30 or max(bpms) > 400):
-        rep.add("red", f"Tempo out of range ({min(bpms):.0f}-{max(bpms):.0f} BPM)")
+        rep.add("red", f"Tempo out of range ({min(bpms):.0f}-{max(bpms):.0f} BPM)", kind="tempo")
     jumps = [sec(tk) for (tk, a, b) in zip(ticks[1:], bpms, bpms[1:]) if max(a, b) / min(a, b) > 1.5]
     if jumps:
         rep.add("yellow", f"Tempo jumps sharply {len(jumps)} time{'s' if len(jumps) != 1 else ''}",
-                [(t, t + 2) for t in jumps[:10]])
+                [(t, t + 2) for t in jumps[:10]], kind="tempo")
 
     totals = {}
     for inst in ("guitar", "bass", "drums"):
@@ -152,10 +157,10 @@ def check(folder: Path, live_dir: Path | None = None) -> Report:
         sizes = {lvl: len(levels.get(lvl, [])) for lvl in LEVELS}
         empty = [lvl for lvl in LEVELS[1:] if sizes[lvl] == 0]
         if empty:
-            rep.add("red", f"{Name}: no notes on {', '.join(empty)}")
+            rep.add("red", f"{Name}: no notes on {', '.join(empty)}", kind="levels", inst=inst)
         for hi, lo in zip(LEVELS, LEVELS[1:]):
             if sizes[lo] > sizes[hi]:
-                rep.add("yellow", f"{Name}: {lo.capitalize()} has more notes than {hi.capitalize()}")
+                rep.add("yellow", f"{Name}: {lo.capitalize()} has more notes than {hi.capitalize()}", kind="levels", inst=inst)
         # playable?
         if inst == "drums":
             per_tick = {}
@@ -164,7 +169,7 @@ def check(folder: Path, live_dir: Path | None = None) -> Report:
             bad = [sec(t) for t, lanes in per_tick.items() if sum(1 for l in lanes if l) > 2]
             if bad:
                 rep.add("red", f"Drums: {len(bad)} moment{'s' if len(bad) != 1 else ''} need three hands",
-                        [(t, t + 1) for t in bad[:10]])
+                        [(t, t + 1) for t in bad[:10]], inst=inst)
             lane_ticks = {}
             for tick, lane, _ in ex:
                 lane_ticks.setdefault(lane, []).append(sec(tick))
@@ -172,7 +177,7 @@ def check(folder: Path, live_dir: Path | None = None) -> Report:
             big = [sec(t) for t, lanes in ex if len(lanes) > 3]
             if big:
                 rep.add("red", f"{Name}: {len(big)} chord{'s' if len(big) != 1 else ''} of 4+ frets",
-                        [(t, t + 1) for t in big[:10]])
+                        [(t, t + 1) for t in big[:10]], inst=inst)
             lane_ticks = {}
             for tick, lanes in ex:
                 for l in lanes:
@@ -183,7 +188,7 @@ def check(folder: Path, live_dir: Path | None = None) -> Report:
             too_fast += list(ts[1:][np.diff(ts) < 0.03])
         if too_fast:
             rep.add("red", f"{Name}: {len(too_fast)} note{'s' if len(too_fast) != 1 else ''} too close together "
-                           "on one fret/pad (under 30 ms)", [(t, t + 1) for t in sorted(too_fast)[:10]])
+                           "on one fret/pad (under 30 ms)", [(t, t + 1) for t in sorted(too_fast)[:10]], inst=inst)
         off = [t for t in (n[0] for n in ex) if t % (tpq // 8) and t % (tpq // 6)]
         if len(off) > 0.1 * len(ex):
             rep.add("yellow", f"{Name}: {len(off) / len(ex):.0%} of notes off the beat grid")
@@ -201,11 +206,12 @@ def check(folder: Path, live_dir: Path | None = None) -> Report:
                 if missed:
                     rep.add("yellow", f"{Name}: plays but the chart is silent for {len(missed)} stretch"
                                       f"{'es' if len(missed) != 1 else ''} (" +
-                            ", ".join(f"{_clock(a)}-{_clock(b)}" for a, b in missed[:6]) + ")", missed)
+                            ", ".join(f"{_clock(a)}-{_clock(b)}" for a, b in missed[:6]) + ")", missed,
+                            kind="missed", inst=inst)
                 if phantom:
                     rep.add("yellow", f"{Name}: notes where the {inst} stem is nearly silent (" +
                             ", ".join(f"{_clock(a)}-{_clock(b)}" for a, b in phantom[:6]) +
-                            "), possibly another instrument", phantom)
+                            "), possibly another instrument", phantom, kind="phantom", inst=inst)
 
     if not totals:
         rep.add("red", "The chart has no guitar, bass or drum notes")
@@ -224,6 +230,8 @@ def check(folder: Path, live_dir: Path | None = None) -> Report:
                 rep.add("yellow", f"An earlier RockWizard version is live (“{p.name}”); publishing replaces it")
             else:
                 rep.add("yellow", f"A human-made chart of this song is already live (“{p.name}”)")
+    fine = set(ini.get("chc_checks_ok", "").split())  # looked at, and the person said it's fine
+    rep.findings = [f for f in rep.findings if f.level == "info" or f.key not in fine]
     return rep
 
 

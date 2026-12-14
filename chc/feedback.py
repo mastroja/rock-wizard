@@ -9,7 +9,10 @@ The owner can also tag what's off ("too many notes"). Tags are votes that nudge 
 the current model's output into notes: once MIN_VOTES more charts say "too many" than "too few",
 new charts move a step, and further votes move them further. A vote only counts for the model
 that made that chart, so a new model starts clean. Training and test code never sees any of this
-(train/* call ml.decode_*, and only ml.fretted_notes and ml.drum_notes are tuned)."""
+(train/* call ml.decode_*, and only ml.fretted_notes and ml.drum_notes are tuned).
+
+A rating or tag given after the chart was changed by hand (tap-to-fix, an editor) is marked
+"edited": it's partly about the person's fixes, so it doesn't count for or against the model."""
 import json
 import time
 from pathlib import Path
@@ -57,11 +60,19 @@ def _chart_stamp(folder: Path) -> int:
     return int(mid.stat().st_mtime) if mid.exists() else 0
 
 
+def _edited(folder: Path, inst: str | None) -> bool:
+    from . import fixes
+    try:
+        return fixes.changed_by_hand(folder, inst)
+    except Exception:  # a chart that can't be read says nothing about who changed it
+        return False
+
+
 def _log(folder: Path, ini: dict, by: str, inst, rating, note, tags=None) -> None:
     LOG.parent.mkdir(parents=True, exist_ok=True)
     row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "song": folder.name, "artist": ini.get("artist", ""),
            "title": ini.get("name", ""), "inst": inst, "rating": rating, "note": note,
-           "by": by, "models": ini.get("chc_models", "")}
+           "by": by, "models": ini.get("chc_models", ""), "edited": _edited(folder, inst)}
     if tags is not None:
         row |= {"tags": tags, "chart": _chart_stamp(folder)}
     with LOG.open("a", encoding="utf-8") as f:
@@ -125,7 +136,7 @@ def votes(inst: str, model: str) -> dict:
     """{issue: charts saying too many, minus charts saying too few} for this model."""
     latest = {}
     for r in _rows():  # oldest first, so a chart's latest tags win
-        if r.get("inst") == inst and "tags" in r and _model_of(r, inst) == model:
+        if r.get("inst") == inst and "tags" in r and _model_of(r, inst) == model and not r.get("edited"):
             latest[(r["song"], r.get("chart", 0))] = r["tags"]
     out = {}
     for tags in latest.values():

@@ -1,6 +1,7 @@
 """Rechart a song part by part: the person chooses, per instrument and difficulty, what stays exactly
 as it is, what the models redo and what gets made from its Expert part. Everything is built on the
 song's own tempo map. Only runs on a song when asked to."""
+import json
 import re
 import shutil
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import audio, chart, feedback, library, ml, phrases, pipeline, rating, structure, tidy, vocals
+from . import audio, chart, feedback, library, ml, phrases, pipeline, rating, spots, structure, tidy, vocals
 
 STEPS = ["Reading your chart", "Splitting it into instruments", "Writing the parts", "Saving the song"]
 TPQ = chart.TPQ
@@ -475,6 +476,9 @@ def options(folder: Path) -> dict | None:
             else:
                 choices = ["keep"] * have + ["make", "empty"]
             row[lv] = {"have": have, "by": by(inst, lv) if have else None, "choices": choices, "pick": choices[0]}
+        if inst in ini.get("chc_skip", "").split() and not row["expert"]["have"]:
+            for lv in DIFFS:
+                row[lv]["pick"] = "empty"
         if row["expert"]["pick"] == "empty":
             for lv in DIFFS[1:]:
                 if not row[lv]["have"]:
@@ -490,6 +494,8 @@ def options(folder: Path) -> dict | None:
         choices = ["ai", "none"]
     else:
         choices = ["none"]
+    if "vocals" in ini.get("chc_skip", "").split() and not state:
+        choices = ["none", *(c for c in choices if c != "none")]
     sung = {"have": state, "by": by("vocals") if state else None, "choices": choices, "pick": choices[0]}
     styles = ["normal", "cleaner"] + ["busier"] * ml.available(ml.BUSIER)
     return {"parts": parts, "vocals": sung, "ai": can_ai, "levels": list(DIFFS), "styles": styles,
@@ -792,11 +798,62 @@ def run(folder: Path, plan: dict, on_step=lambda i: None, on_progress=lambda f: 
         fields |= {feedback.tags_key(i): "" for i in cleared if ini.get(feedback.tags_key(i))}
         if choice != "keep" and ini.get(feedback.key("vocals")):
             fields[feedback.key("vocals")] = ""
+        if ini.get("chc_skip"):  # an instrument charted again is one the song has after all
+            fields["chc_skip"] = " ".join(i for i in ini["chc_skip"].split() if TRACK.get(i) not in tracks)
         tidy.write_ini(folder, fields)
+        (folder / spots.FILE).unlink(missing_ok=True)  # check spots were about the old chart
         on_progress(1.0)
         return saved
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _without(path: Path, inst: str) -> None:
+    """Take one instrument's track out of a .mid; every other track stays as it is."""
+    gone = {TRACK[inst]} | ({"HARM1", "HARM2", "HARM3"} if inst == "vocals" else set())
+    mid = mido.MidiFile(str(path), clip=True)
+    tracks = [t for i, t in enumerate(mid.tracks) if not i or t.name.strip().upper() not in gone]
+    if len(tracks) == len(mid.tracks):
+        return
+    out = mido.MidiFile(type=1, ticks_per_beat=mid.ticks_per_beat)
+    out.tracks += tracks
+    part = path.with_name(path.name + ".part")
+    out.save(str(part))
+    part.replace(path)
+
+
+def remove_part(folder: Path, inst: str) -> Path:
+    """Take an instrument the song doesn't have out of a chart this app made. No models run and the
+    audio stays (it's still part of the song). The kept original loses the same track, so the chart
+    doesn't read as changed by hand. Returns the backup folder."""
+    folder = Path(folder)
+    mid = folder / "notes.mid"
+    if inst not in TRACK:
+        raise ValueError(f"{inst} isn't an instrument")
+    if not library.is_ours(folder) or not mid.exists() or (folder / "notes.chart").exists():
+        raise Unsupported("Instruments can only be removed from RockWizard's own charts")
+    names = {t.name.strip().upper() for t in mido.MidiFile(str(mid), clip=True).tracks}
+    if TRACK[inst] not in names:
+        raise Unsupported(f"This chart has no {inst} part")
+    if inst in INSTS and not any(TRACK[i] in names for i in INSTS if i != inst):
+        raise Unsupported("That's the only instrument left in this chart")
+    ini = tidy.read_ini(folder)
+    audio.ensure_writable([mid, folder / "song.ini"])
+    saved = library.backup(folder, f"before removing {inst}", files=["notes.mid", "song.ini"])
+    _without(mid, inst)
+    kept = library.original_of(folder)
+    if kept:
+        _without(kept, inst)
+    fields = {f"diff_{inst}": -1, "chc_skip": " ".join(sorted(set(ini.get("chc_skip", "").split()) | {inst}))}
+    for key in ("chc_models", MARKER):  # what charted it no longer includes this part
+        if ini.get(key):
+            fields[key] = " ".join(x for x in ini[key].split() if x.split(":")[0] != inst)
+    fields |= {k: "" for k in (feedback.key(inst), feedback.tags_key(inst)) if ini.get(k)}
+    tidy.write_ini(folder, fields)
+    found = spots.load(folder)
+    if found and found.get("spots", {}).pop(inst, None) is not None:
+        (folder / spots.FILE).write_text(json.dumps(found), encoding="utf-8")
+    return saved
 
 
 def _tempo_track(tempos, sigs) -> mido.MidiTrack:

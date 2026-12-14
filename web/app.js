@@ -257,9 +257,14 @@ async function swiftGate(artist, title) {
   return false;
 }
 
+// instruments to leave out of the next songs added (some songs have no drums, or no bass)
+const chartSkip = new Set();
+const PARTS_PICK = [["guitar", "Guitar"], ["bass", "Bass"], ["drums", "Drums"], ["vocals", "Vocals"]];
+
 // Adds a song to the queue; null when the checkpoint above turned it away.
 async function startChart(body) {
   armErrorSound();
+  body = { ...body, skip: [...chartSkip] };
   let job = await post("/api/jobs/convert", body);
   if (job.gate) {
     if (!(await swiftGate(job.artist, job.title))) return null;
@@ -355,7 +360,7 @@ async function refresh() {
     const before = sig(S.jobs);
     const was = Object.fromEntries(S.jobs.map((j) => [j.id, j.status]));
     // new songs are announced from the activity log (socialTick), to whoever added them
-    const finished = jobs.filter((j) => j.kind !== "convert" && j.status === "done" && ["running", "queued"].includes(was[j.id]));
+    const finished = jobs.filter((j) => !["convert", "spots"].includes(j.kind) && j.status === "done" && ["running", "queued"].includes(was[j.id]));
     if (finished.length) { confetti(); toast(`${finished[0].title} is ready to check`); }
     S.jobs = jobs; S.status = status;
     renderNav(); statusPills();
@@ -389,6 +394,8 @@ function renderCreate() {
         <input id="q" type="search" placeholder="Artist - Song title, or paste a YouTube link" autocomplete="off">
         <button class="btn primary" id="go">Search</button>
       </div>
+      <div class="instpick"><span class="faint">Chart</span>${PARTS_PICK.map(([k, l]) => `<button class="${chartSkip.has(k) ? "" : "on"}" data-inst="${k}" aria-pressed="${!chartSkip.has(k)}">${l}</button>`).join("")}
+        <span class="faint" id="instnote">${chartSkip.size ? "Turned-off instruments are left out" : "Tap one off if the song doesn't have it"}</span></div>
       <div id="results"></div>
     </div>
     <div class="card">
@@ -425,6 +432,13 @@ function renderCreate() {
     const f = e.dataTransfer.files[0];
     if (f) { more.open = true; pending(f); more.scrollIntoView({ behavior: "smooth", block: "center" }); }
   };
+  $$("[data-inst]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.inst;
+    if (chartSkip.has(k)) chartSkip.delete(k); else chartSkip.add(k);
+    if (["guitar", "bass", "drums"].every((i) => chartSkip.has(i))) { chartSkip.delete(k); toast("Leave at least one of guitar, bass or drums on"); }
+    b.classList.toggle("on", !chartSkip.has(k)); b.setAttribute("aria-pressed", !chartSkip.has(k));
+    $("#instnote").textContent = chartSkip.size ? "Turned-off instruments are left out" : "Tap one off if the song doesn't have it";
+  });
   $("#go").onclick = doSearch;
   // a block body: an on… handler that returns false throws the keystroke away
   $("#q").onkeydown = (e) => { if (e.key === "Enter") doSearch(); };
@@ -519,7 +533,7 @@ function pending(f) {
     armErrorSound();
     if (isSwift($("#pa").value) && !(await api("/api/settings")).error_off && !(await swiftGate($("#pa").value, $("#pt").value))) return;
     const fd = new FormData();
-    fd.append("file", f); fd.append("artist", $("#pa").value); fd.append("title", $("#pt").value);
+    fd.append("file", f); fd.append("artist", $("#pa").value); fd.append("title", $("#pt").value); fd.append("skip", [...chartSkip].join(","));
     $("#make").disabled = true; $("#make").innerHTML = `<span class="spinner"></span> Uploading…`;
     try {
       await api("/api/jobs/upload", { method: "POST", body: fd });
@@ -620,18 +634,18 @@ function renderQueue() {
   page("Queue", "Songs being made, one at a time on your PC's graphics card. Vote for the waiting songs you want first.",
     jobs.length ? `<div class="stack">${jobs.map((j) => {
       const [cc, ct] = STATUS_CHIP[j.status] || ["", j.status];
-      const step = j.status === "running" ? (j.steps[j.step] || "Starting") : j.status === "done" ? "Saved to staging" : j.message || "";
+      const step = j.status === "running" ? (j.steps[j.step] || "Starting") : j.status === "done" ? (j.kind === "spots" ? `${j.result.spots ?? 0} spots to check` : j.kind === "fill" ? (j.result.added ? `${j.result.added} notes added` : "Nothing there it could chart") : "Saved to staging") : j.message || "";
       const v = j.result && j.result.verdict && VERDICT[j.result.verdict];
       return `<div class="card">
         <div class="row spread"><div class="grow"><b class="ellipsis" style="display:block">${esc(j.title)}</b>
-          <div class="faint">${{ update: "Updating chart · ", rechart: "Recharting · " }[j.kind] || ""}${esc(step)}${j.by ? ` · from ${esc(j.by)}` : ""}</div></div>
+          <div class="faint">${{ update: "Updating chart · ", rechart: "Recharting · ", spots: "Finding check spots · ", fill: "Filling a gap · " }[j.kind] || ""}${esc(step)}${j.note ? ` · ${esc(j.note)}` : ""}${j.by ? ` · from ${esc(j.by)}` : ""}</div></div>
           <span class="chip ${cc}">${ct}</span></div>
         ${j.status === "running" || j.status === "queued" ? `<div class="bar" style="margin-top:12px"><i data-bar="${j.id}" data-to="${Math.round(j.progress * 100)}" style="width:${barAt[j.id] ?? 0}%"></i></div>` : ""}
         <div class="row" style="margin-top:12px">
           ${v ? `<span class="chip ${v[0]}">${v[1]}</span>` : ""}
           ${j.status === "queued" ? `<button class="vote${(j.votes || []).includes(S.me.who) ? " on" : ""}" data-vote="${j.id}" title="${esc((j.votes || []).join(", ") || "Vote to chart this one sooner")}">&#9650; <b>${(j.votes || []).length}</b></button>` : ""}<span class="grow"></span>
           ${(j.status === "running" || j.status === "queued") && (owner() || j.by === S.me.name) ? `<button class="btn small" data-cancel="${j.id}">Cancel</button>` : ""}
-          ${j.status === "done" ? `<button class="btn primary small" data-review="${esc(j.result.folder)}">Review</button>` : ""}
+          ${j.status === "done" && j.kind !== "spots" ? `<button class="btn primary small" data-review="${esc(j.result.folder)}">Review</button>` : ""}
         </div></div>`;
     }).join("")}</div>` : `<div class="card empty">Nothing in the queue. Make a chart from the Create tab.</div>`,
     owner() && jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status)) ? `<button class="btn" id="clear">Clear finished</button>` : "");
@@ -732,7 +746,98 @@ async function deleteFromStaging(folder, title) {
   try { await post("/api/staging/remove", { folder }); toast("Moved to the Recycle Bin"); closeDrawer(); renderStaging(); } catch (e) { toast(e.message); }
 }
 
-function closeDrawer() { $$(".scrim, .drawer").forEach((e) => e.remove()); }
+function closeDrawer() { stopListening(); $$(".scrim, .drawer").forEach((e) => e.remove()); }
+
+// ---------- checks: what each one suggests doing ----------
+const SUGGEST = {
+  phantom: (f) => `Probably another instrument bleeding through. Listen with only the ${f.inst} on; if there's nothing there, take the notes out.`,
+  missed: () => "The model can listen to just that stretch again, more closely, and fill it in.",
+  tempo: () => "No automatic fix. Watch it there: if the notes drift off the music, convert the song again.",
+  levels: () => "Rechart (under More) can make the easier levels again.",
+};
+function findingHTML(f, canFix) {
+  const acts = !canFix || f.level === "info" ? "" : [
+    f.times.length ? `<button class="btn small" data-show="${f.key}">Show me</button>` : "",
+    f.kind === "phantom" ? `<button class="btn small" data-checkfix="${f.key}">Remove those notes</button>` : "",
+    f.kind === "missed" ? `<button class="btn small" data-checkfix="${f.key}">Fill it in</button>` : "",
+    `<button class="btn small" data-checkok="${f.key}">It's fine</button>`].join("");
+  return `<div class="finding"><span class="lv ${f.level}"></span><div class="grow">${esc(f.text)}
+    ${acts && SUGGEST[f.kind] ? `<div class="faint">${esc(SUGGEST[f.kind](f))}</div>` : ""}
+    ${acts ? `<div class="row wrap acts">${acts}</div>` : ""}</div></div>`;
+}
+function wireChecks(dr, s, findings, redraw) {
+  const by = (key) => findings.find((f) => f.key === key);
+  $$("[data-show]", dr).forEach((b) => b.onclick = () => {
+    const f = by(b.dataset.show);
+    openHighway(s, { part: f.inst, from: f.times[0][0], to: f.times[0][1], review: f.kind === "phantom" });
+  });
+  $$("[data-checkfix]", dr).forEach((b) => b.onclick = async () => {
+    const f = by(b.dataset.checkfix);
+    if (!confirm(f.kind === "phantom" ? `Remove the ${f.inst} notes in the flagged stretch?\n\nThe old chart is backed up first.`
+      : `Have the model listen again and fill in ${f.inst}?\n\nOnly the flagged stretch changes, and the old chart is backed up first.`)) return;
+    b.disabled = true;
+    try {
+      const r = await post("/api/check/fix", { folder: s.folder, key: f.key });
+      if (r.job) { toast("In the queue. It takes a minute or two."); closeDrawer(); location.hash = "queue"; return; }
+      toast(`Removed ${plural(r.removed, "note")}`); redraw();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  });
+  $$("[data-checkok]", dr).forEach((b) => b.onclick = async () => {
+    try { await post("/api/check/ok", { folder: s.folder, key: b.dataset.checkok }); redraw(); } catch (e) { toast(e.message); }
+  });
+}
+
+// ---------- Listen: the whole song from a song's panel ----------
+// One file, mixed by the server from the ticked instruments, so nothing drifts apart.
+let listening = null;
+function stopListening() {
+  if (!listening) return;
+  const a = listening; listening = null;
+  a.pause(); a.removeAttribute("src"); a.load();
+}
+function listenHTML(s, stems) {
+  const names = { song: "Song", guitar: s.ours ? "Guitar & others" : "Guitar", rhythm: "Rhythm", bass: "Bass", drums: "Drums", vocals: "Vocals", keys: "Keys" };
+  return `<div class="listen"><button class="btn" id="listen">${ICON.play} Listen</button>${stems.length < 2 ? "" : `
+    <details class="pick"><summary class="btn" aria-label="Choose instruments" title="Choose instruments">&#9662;</summary><div class="pickmenu">
+      ${stems.map((k) => `<label class="check"><input type="checkbox" data-stem="${esc(k)}" checked> ${esc(names[k] || k.replace(/_/g, " "))}</label>`).join("")}</div></details>`}</div>`;
+}
+function wireListen(dr, s) {
+  const btn = $("#listen", dr), bar = $("#player", dr), seek = $("#lseek", dr), time = $("#ltime", dr);
+  const boxes = $$("[data-stem]", dr), menu = $(".pick", dr);
+  const show = () => {
+    const a = listening;
+    btn.innerHTML = !a || a.paused ? `${ICON.play} Listen` : a.readyState < 3 ? `<span class="spinner"></span> Loading` : "&#10074;&#10074; Pause";
+  };
+  const tick = () => {
+    const a = listening; if (!a || !a.duration) return;
+    seek.max = a.duration; seek.value = a.currentTime;
+    time.textContent = `${mmss(a.currentTime) || "0:00"} / ${mmss(a.duration)}`;
+  };
+  const load = (from, play) => {
+    stopListening(); stopPreview();
+    const q = { folder: s.folder }, only = boxes.filter((b) => b.checked).map((b) => b.dataset.stem);
+    if (only.length < boxes.length) q.only = only.join(",");
+    const a = listening = new Audio("/api/chart/audio?" + qs(q));
+    a.currentTime = from;
+    a.onplaying = a.onpause = a.onwaiting = show;
+    a.onloadedmetadata = a.ontimeupdate = tick;
+    a.onended = () => { a.currentTime = 0; show(); };
+    a.onerror = () => { if (a === listening) { toast("Couldn't load this song's audio"); stopListening(); show(); } };
+    if (play) a.play().catch(() => {});
+    bar.hidden = false; show();
+  };
+  btn.onclick = () => {
+    if (!listening) load(Number(seek.value) || 0, true);
+    else if (listening.paused) listening.play().catch(() => {});
+    else listening.pause();
+  };
+  seek.oninput = () => { if (listening) listening.currentTime = Number(seek.value); };
+  boxes.forEach((b) => b.onchange = () => {
+    if (!boxes.some((x) => x.checked)) { b.checked = true; toast("Keep at least one instrument on"); return; }
+    if (listening) load(listening.currentTime, !listening.paused);  // same spot, new mix
+  });
+  if (menu) dr.addEventListener("click", (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+}
 
 // how a chart plays, rated per part after playing it (friends too); the training runs read these
 const RATE = [["good", "Good"], ["ok", "OK"], ["bad", "Bad"]];
@@ -749,14 +854,15 @@ function issuesHTML(s, k) {
 function rateHTML(s) {
   const parts = ["guitar", "bass", "drums", "vocals"].filter((k) => s.tiers[k] !== "-1" && (s.tiers[k] || (k !== "vocals" && s.stems.includes(k))));
   if (!parts.length) return "";
-  return `<div class="card"><h2>How does it play?</h2>
+  return `<details class="fold"><summary><h2>How does it play?</h2> <span class="faint" id="ratesum">${esc(rateSummary(s))}</span></summary>
     <p class="faint" style="margin-top:0">Played it? Rate each part. If something's off, tap what. Once two charts agree, new charts adjust.</p>
     ${parts.map((k) => `<div class="row spread rate"><span>${k}</span><div class="tabs">${RATE.map(([v, l]) =>
       `<button class="${s.ratings[k] === v ? "on" : ""}" data-rate="${k}" data-v="${v}">${l}</button>`).join("")}</div></div>${issuesHTML(s, k)}`).join("")}
     <div class="row" style="margin-top:12px;gap:8px"><input id="ratenote" class="grow" placeholder="What's off? e.g. solo too sparse, chorus wrong" value="${esc(s.rating_note || "")}">
       <button class="btn small" id="savenote">Save</button></div>
-    <div class="faint" id="ratedby" style="margin-top:6px">${s.rated_by ? `Last rated by ${esc(s.rated_by)}` : ""}</div></div>`;
+    <div class="faint" id="ratedby" style="margin-top:6px">${s.rated_by ? `Last rated by ${esc(s.rated_by)}` : ""}</div></details>`;
 }
+const rateSummary = (s) => ["guitar", "bass", "drums", "vocals"].filter((k) => (s.ratings || {})[k]).map((k) => `${k} ${s.ratings[k] === "ok" ? "OK" : s.ratings[k]}`).join(" · ") || "Not rated";
 
 function wireRating(dr, s) {
   const send = async (body) => {
@@ -766,6 +872,7 @@ function wireRating(dr, s) {
     $$("[data-issues]", dr).forEach((b) => b.classList.toggle("hidden", !flagged(s, b.dataset.issues)));
     $$("[data-issue]", dr).forEach((b) => b.classList.toggle("on", s.issues[b.dataset.inst].includes(b.dataset.issue)));
     $("#ratedby", dr).textContent = s.rated_by ? `Last rated by ${s.rated_by}` : "";
+    $("#ratesum", dr).textContent = rateSummary(s);
   };
   $$("[data-issue]", dr).forEach((b) => b.onclick = async () => {
     const k = b.dataset.inst, t = b.dataset.issue, had = s.issues[k].includes(t);
@@ -792,8 +899,8 @@ function rcLabel(v, c) {
 const rcSelect = (c, attrs) => `<select ${attrs}>${c.choices.map((v) => `<option value="${v}"${v === c.pick ? " selected" : ""}>${rcLabel(v, c)}</option>`).join("")}</select>`;
 
 function rechartHTML(o) {
-  if (o.blocked) return `<div class="card"><h2>Rechart</h2><p class="faint" style="margin:0">Can't rechart this song: ${esc(o.blocked)}.</p></div>`;
-  return `<details class="card fold"><summary><h2>Rechart</h2></summary>
+  if (o.blocked) return `<details class="fold"><summary><h2>Rechart</h2> <span class="faint">Not possible</span></summary><p class="faint" style="margin:0">Can't rechart this song: ${esc(o.blocked)}.</p></details>`;
+  return `<details class="fold"><summary><h2>Rechart</h2></summary>
     <p class="faint">Choose what stays and what gets redone. Anything you keep stays note for note.</p>
     ${o.ai ? `<button class="btn small" id="rc-full">Full rechart: set everything to AI</button>` : ""}
     ${Object.entries(o.parts).map(([inst, row]) => `<div class="rc-row"><div class="rc-name">${inst}</div><div class="rc-levels">
@@ -878,56 +985,56 @@ async function openReview(folder, live = false) {
   const findings = live ? [] : [...s.findings].sort((a, b) => order[a.level] - order[b.level]);
   const editable = owner() && (!live || s.ours || s.mine);  // other people's charts are only viewed, never changed
   const allClear = !findings.some((f) => f.level !== "info");
-  const stems = live ? s.stems.filter((k) => !/^(preview|crowd)/i.test(k)) : ["guitar", "bass", "drums", "vocals"].filter((k) => s.stems.includes(k));
-  const local = S.settings.local;
+  const canFix = !live && owner() && s.ours;
+  const findingsHTML = findings.map((f) => findingHTML(f, canFix)).join("");
+  const order2 = ["song", "guitar", "rhythm", "bass", "drums", "vocals"];
+  const stems = s.stems.filter((k) => !/^(preview|crowd)/i.test(k)).sort((a, b) => (order2.indexOf(a) + 1 || 9) - (order2.indexOf(b) + 1 || 9));
+  const local = S.settings.local, faved = S.hearts.mine.has(s.key);
+  const watchLabel = owner() && s.ours ? "Watch / edit chart" : "Watch chart";  // notes can be fixed on our own charts
+  const note = !live || !owner() ? "" : s.ours ? "Changes here reach the Deck with the next Syncthing sync." : s.rechart ? "Only the parts you pick in Rechart ever change." : "Human-made charts are view-only here, so they're never changed by accident.";
   dr.innerHTML = `
-    <div class="row spread"><span class="faint">${s.mine ? "My chart" : live ? "Quickplay" : "Review"}</span><button class="btn small" id="x">Close</button></div>
+    <div class="row spread"><span class="faint">${s.mine ? "My chart" : live ? "Quickplay" : "Review"}</span>
+      <div class="row" style="gap:8px"><button class="btn small heartbtn${faved ? " hearted" : ""}" id="heartbtn" aria-label="Favourite" title="${faved ? "Favourite" : "Add to favourites"}">${HEART}</button><button class="btn small" id="x">Close</button></div></div>
     <div class="head" style="margin:14px 0 16px">${coverHTML(s, s.has_cover ? "" : "ph cover", 0)}
       <div class="grow"><h2 style="margin:0">${esc(s.title || s.name)}</h2>
         <div class="muted">${esc(s.artist)}${s.album ? ` · ${esc(s.album)}` : ""}${s.year ? ` · ${esc(s.year)}` : ""}</div>
         <div class="row wrap" style="margin-top:8px;gap:6px">${live
           ? (s.ours ? `<span class="chip accent">RockWizard</span>` : s.mine ? MY_CHIP : `<span class="chip">Human chart</span>`)
           : `<span class="chip ${v[0]}">${v[1]}</span><span class="chip">${esc(s.status)}</span>`}${byChip(s)}</div>
-        <div class="tiers" style="margin-top:8px">${["guitar", "bass", "drums"].map((k) => `<span>${k} <b>${esc(s.tiers[k] || "–")}</b></span>`).join("")}</div>
+        <div class="tiers" style="margin-top:8px">${["guitar", "bass", "drums"].filter((k) => s.tiers[k] !== "-1").map((k) => `<span>${k} <b>${esc(s.tiers[k] || "–")}</b></span>`).join("")}</div>
       </div></div>
-    <div class="row wrap together">
-      <button class="btn" id="watch">${ICON.play} Watch the chart</button>
-      <button class="btn${S.hearts.mine.has(s.key) ? " hearted" : ""}" id="heartbtn">${HEART}<span>${S.hearts.mine.has(s.key) ? "Favourite" : "Add to favourites"}</span></button>
-      ${live ? `<button class="btn" id="setadd">+ Tonight's setlist</button>` : ""}
-      <button class="btn" id="bandadd">+ Band set list</button></div>
-    <details class="card fold" id="scorefold"><summary><h2>Scores</h2> <span class="faint" id="scoresum"></span></summary><div id="scorelist"><div class="empty"><span class="spinner"></span></div></div></details>
-    ${owner() ? `<div class="card next"><h2>${live ? "Actions" : "Next"}</h2>
-      ${live ? "" : `<div class="row">
-        <button class="btn primary grow" id="pub">${ICON.rocket} Publish to live</button>
-        ${s.status !== "reviewed" ? `<button class="btn" id="rev">Mark reviewed</button>` : ""}
-      </div>`}
-      ${local ? playHTML() : ""}
-      ${s.ours || s.downloaded ? "" : `<label class="check"><input type="checkbox" id="mine" ${s.mine ? "checked" : ""}> I charted this myself</label>`}
-      ${moreHTML(s, live, local)}
-      <p class="faint" style="margin-bottom:0">${live ? (s.ours ? "Changes here reach the Deck with the next Syncthing sync." : s.rechart ? "Only the parts you pick in Rechart ever change." : "Human-made charts are view-only here, so they're never changed by accident.")
-        : "Publishing moves the song into your live folder; Syncthing takes it to the Deck."}</p>
-    </div>` : ""}
-    <div class="card"><div class="row spread"><h2 style="margin:0">Song details</h2>${editable ? `<button class="btn small" id="editdet">Edit</button>` : ""}</div>
-      <div id="det" style="margin-top:10px">
-        <div class="kv">${[["Title", s.title], ["Artist", s.artist], ["Album", s.album], ["Year", s.year], ["Genre", s.genre], ["Charter", s.charter]]
+    <div class="actions">
+      ${owner() && !live ? `<button class="btn primary wide" id="pub" title="Moves the song into your live folder; Syncthing takes it to the Deck">${ICON.rocket} Publish to live</button>` : ""}
+      ${stems.length ? listenHTML(s, stems) : ""}
+      <button class="btn" id="watch">${ICON.play} ${watchLabel}</button>
+      ${owner() && local ? playHTML() : ""}
+      ${live ? `<button class="btn" id="setadd">+ Tonight's setlist</button><button class="btn" id="bandadd">+ Band set list</button>` : ""}
+    </div>
+    <div class="player" id="player" hidden><input type="range" id="lseek" min="0" max="1" step="0.1" value="0" aria-label="Position in the song"><span class="faint" id="ltime"></span></div>
+    ${note ? `<p class="faint note">${note}</p>` : ""}
+    <div class="card folds">
+      <details class="fold" open><summary><h2>Song details</h2></summary>
+        <div id="det"><div class="kv pairs">${[["Title", s.title], ["Artist", s.artist], ["Album", s.album], ["Year", s.year], ["Genre", s.genre], ["Charter", s.charter]]
           .map(([k, val]) => `<span class="faint">${k}</span><span>${esc(val || "–")}</span>`).join("")}</div></div>
-      ${s.version ? versionHTML(s) : ""}
-      ${editable ? `<div class="det-cover"><div class="row wrap"><button class="btn small" id="findcover">${s.has_cover ? "Change cover" : "Find cover art"}</button>
-        <button class="btn small" id="upcover">Upload image</button><input type="file" id="coverfile" accept="image/*" hidden></div>
-        <div id="covers"></div></div>` : ""}</div>
-    ${live ? "" : `<details class="card fold" ${allClear ? "" : "open"}><summary><h2>Checks</h2>${allClear ? ` <span class="faint">All good</span>` : ""}</summary>
-      ${findings.map((f) => `<div class="finding"><span class="lv ${f.level}"></span><div>${esc(f.text)}</div></div>`).join("")}</details>`}
-    <details class="card fold"><summary><h2>Listen</h2></summary><div class="stems">
-      ${stems.map((k) =>
-        `<span>${k}</span><audio controls preload="none" src="/api/audio?${qs({ folder: s.folder, stem: k })}"></audio>`).join("")}</div></details>
-    ${(!live || s.ours) && !s.downloaded ? rateHTML(s) : ""}
-    ${owner() && s.rechart ? rechartHTML(s.rechart) : ""}`;
+        ${editable ? `<div class="row wrap det-tools"><button class="btn small" id="editdet">Edit details</button><button class="btn small" id="findcover">${s.has_cover ? "Change cover" : "Find cover art"}</button>
+          <button class="btn small" id="upcover">Upload image</button><input type="file" id="coverfile" accept="image/*" hidden></div>
+          <div id="covers"></div>` : ""}
+        ${s.version ? versionHTML(s) : ""}</details>
+      ${live || allClear ? "" : `<details class="fold"><summary><h2>Checks</h2> <span class="chip ${findings.some((f) => f.level === "red") ? "red" : "yellow"}">${findings.filter((f) => f.level !== "info").length} to check</span></summary>${findingsHTML}</details>`}
+      ${live ? `<details class="fold" id="scorefold"><summary><h2>Scores</h2> <span class="faint" id="scoresum"></span></summary><div id="scorelist"><div class="empty"><span class="spinner"></span></div></div></details>` : ""}
+      ${(!live || s.ours) && !s.downloaded ? rateHTML(s) : ""}
+      ${owner() ? moreHTML(s, live, local, (live || !allClear ? "" : `<details class="fold"><summary><h2>Checks</h2> <span class="faint">All good</span></summary>${findingsHTML}</details>`)
+        + (s.rechart ? rechartHTML(s.rechart) : "")) : ""}
+    </div>`;
   $("#x", dr).onclick = closeDrawer;
+  if (stems.length) wireListen(dr, s);
+  if (canFix) wireChecks(dr, s, findings, () => refreshAfter(s.folder));
   $("#watch", dr).onclick = () => openHighway(s);
   $("#heartbtn", dr).onclick = async (e) => {
     try {
-      const r = await toggleHeart(s.folder), b = e.currentTarget;
-      b.classList.toggle("hearted", r.on); $("span", b).textContent = r.on ? "Favourite" : "Add to favourites";
+      const b = e.currentTarget, r = await toggleHeart(s.folder);
+      b.classList.toggle("hearted", r.on); b.title = r.on ? "Favourite" : "Add to favourites";
+      toast(r.on ? "Added to favourites" : "Removed from favourites");
       if (view() === "live") renderLive();
     } catch (err) { toast(err.message); }
   };
@@ -936,13 +1043,13 @@ async function openReview(folder, live = false) {
     try { await post("/api/setlist/add", { folder: s.folder }); toast("Added to tonight's setlist"); setadd.disabled = true; setadd.textContent = "On tonight's setlist"; }
     catch (err) { toast(err.message); }
   };
-  $("#bandadd", dr).onclick = () => pickSetlist(s);
+  const bandadd = $("#bandadd", dr);
+  if (bandadd) bandadd.onclick = () => pickSetlist(s);
   const loadScores = async () => {
     const box = $("#scorelist", dr); if (!box) return;
     try { box.innerHTML = await songScoresHTML(s.folder); } catch (e) { box.innerHTML = `<p class="chip red">${esc(e.message)}</p>`; return; }
     const n = $$(".scorerow", box).length, sum = $("#scoresum", dr);
     if (sum) sum.textContent = n ? plural(n, "score") : "None yet";
-    if (n) $("#scorefold", dr).open = true;
   };
   loadScores();
   const refreshAfter = (folder2) => { openReview(folder2, live); if (view() === "staging") renderStaging(); if (view() === "live") renderLive(); };
@@ -961,12 +1068,20 @@ It goes to the Recycle Bin, so you can still get it back. The Deck drops it on t
   };
   if ((!live || s.ours) && !s.downloaded) wireRating(dr, s);
   if (owner()) wireRechart(dr, s);
+  $$("[data-rmpart]", dr).forEach((b) => b.onclick = async () => {
+    const k = b.dataset.rmpart;
+    if (!confirm(`Remove ${k} from this chart?\n\nThe audio stays as it is. The old chart is backed up, and Rechart can make the part again.`)) return;
+    try { await post("/api/song/remove_part", { folder: s.folder, part: k }); toast(`Removed ${k}`); refreshAfter(s.folder); }
+    catch (e) { toast(e.message); }
+  });
   const mine = $("#mine", dr);
   if (mine) mine.onchange = async () => {
     try { await post("/api/song/mine", { folder: s.folder, mine: mine.checked }); refreshAfter(s.folder); }
     catch (e) { mine.checked = !mine.checked; toast(e.message); }
   };
-  if (!editable) { if (owner()) wireOpenPC(dr, s); return; }
+  if (owner()) wireOpenPC(dr, s);
+  if (owner() && !live) wireStaging(dr, s, folder);
+  if (!editable) return;
   $("#editdet", dr).onclick = () => {
     const f = (id, label, val, type = "text") => `<div><label class="field">${label}</label><input id="${id}" type="${type}" value="${esc(val || "")}"></div>`;
     $("#det", dr).innerHTML = `<div class="form2">
@@ -975,7 +1090,7 @@ It goes to the Recycle Bin, so you can still get it back. The Deck drops it on t
       <label class="item check" style="border:0;padding:10px 0 0"><input type="checkbox" id="d_rename" checked>
         <div class="grow">Tidy it like Tidy names<div class="faint">Fixes capitals, removes (…) and […] tags from the title, and renames the folder “Artist - Song Title”</div></div></label>
       <div class="row" style="margin-top:12px"><button class="btn primary" id="d_save">Save</button><button class="btn" id="d_cancel">Cancel</button></div>`;
-    $("#editdet", dr).remove();
+    $(".det-tools", dr).remove(); $("#covers", dr).innerHTML = "";
     $("#d_cancel", dr).onclick = () => openReview(s.folder, live);
     $("#d_save", dr).onclick = async () => {
       const fields = {}; ["name", "artist", "album", "year", "genre", "charter"].forEach((k) => fields[k] = $("#d_" + k, dr).value);
@@ -1006,8 +1121,9 @@ It goes to the Recycle Bin, so you can still get it back. The Deck drops it on t
     try { await api("/api/cover/upload", { method: "POST", body: fd }); toast("Cover saved"); refreshAfter(s.folder); }
     catch (err) { toast(err.message); }
   };
-  wireOpenPC(dr, s);
-  if (live) return;
+}
+
+function wireStaging(dr, s, folder) {
   $("#pub", dr).onclick = async () => {
     let r = await post("/api/staging/publish", { folder: s.folder });
     if (!r.ok && confirm(`${r.message}.\n\nPublish anyway?`)) r = await post("/api/staging/publish", { folder: s.folder, force: true });
@@ -1024,15 +1140,26 @@ const savedGame = () => { try { const g = localStorage.getItem("play_game"); ret
 const playHTML = () => `<div class="play"><button class="btn" id="play">${ICON.play} Play${GAMES.length === 1 ? ` in ${GAMES[0][1]}` : ""}</button>
   <select id="game" aria-label="Game to play in" ${GAMES.length === 1 ? "hidden" : ""}>${GAMES.map(([k, l]) => `<option value="${k}" ${savedGame() === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
 
-function moreHTML(s, live, local) {
+// parts a RockWizard chart has that can be taken out; the last of guitar/bass/drums stays
+function removable(s) {
+  const has = ["guitar", "bass", "drums", "vocals"].filter((k) => s.tiers[k] && s.tiers[k] !== "-1");
+  const played = has.filter((k) => k !== "vocals").length;
+  return s.ours ? has.filter((k) => k === "vocals" || played > 1) : [];
+}
+
+function moreHTML(s, live, local, extra) {
+  const gone = removable(s).map((k) => `<button class="btn small" data-rmpart="${k}">Remove ${k}</button>`).join("");
   const items = [
     live && s.ours ? `<button class="btn small" id="unpub">Move back to staging</button>` : "",
+    !live && s.status !== "reviewed" ? `<button class="btn small" id="rev">Mark reviewed</button>` : "",
     local ? `<button class="btn small" data-open-pc="moonscraper">Open in Moonscraper</button>` : "",
     local ? `<button class="btn small" data-open-pc="folder">${ICON.folder} Folder</button>` : "",
     live ? (s.ours || s.mine || s.downloaded ? `<button class="btn small danger" id="liveremove">Remove from Quickplay</button>` : "")
       : `<button class="btn small danger" id="remove">Delete</button>`,
   ].join("");
-  return items ? `<details class="more"><summary>More options</summary><div class="row wrap">${items}</div></details>` : "";
+  const mine = s.ours || s.downloaded ? "" : `<label class="check"><input type="checkbox" id="mine" ${s.mine ? "checked" : ""}> I charted this myself</label>`;
+  const parts = gone ? `<div class="rmparts"><div class="faint">Song doesn't have an instrument?</div><div class="row wrap">${gone}</div></div>` : "";
+  return items || mine || extra || parts ? `<details class="fold"><summary><h2>More</h2></summary>${parts}${extra}${mine}<div class="row wrap" style="margin-top:12px">${items}</div></details>` : "";
 }
 
 function wireOpenPC(dr, s) {
@@ -1125,8 +1252,7 @@ function versionHTML(s) {
   const rows = [["Guitar", m.guitar && (m.guitar + (v.stems ? ` · ${STEM_NAME[v.stems] || v.stems}` : ""))], ["Bass", m.bass && (m.bass + (v.bass_stems ? ` · ${BASS_STEM_NAME[v.bass_stems] || v.bass_stems}` : ""))], ["Drums", m.drums],
     ["Beats", m.beats], ["Vocals", v.vocals], ["Charting", `version ${v.engine}${v.engine_note ? ` · ${v.engine_note}` : ""}`], ["Charted", v.charted]]
     .filter(([, val]) => val);
-  return `<details class="card fold" style="margin-top:12px"><summary><h2>Charted with</h2>
-      ${v.outdated.length ? ` <span class="chip yellow">behind</span>` : ` <span class="faint">Up to date</span>`}</summary>
+  return `<details class="charted"><summary>${v.charted ? `Charted ${esc(v.charted)}` : "How it was charted"} · ${v.outdated.length ? `<span class="chip yellow">behind</span>` : "up to date"}</summary>
     <div class="kv">${rows.map(([k, val]) => `<span class="faint">${k}</span><span>${esc(val)}</span>`).join("")}</div>
     ${v.outdated.length ? `<p class="faint" style="margin-bottom:0">The app today has: ${behindChips(v)}${s.edited ? `<br>This chart was changed by hand, so updating it would lose those changes.` : `<br>Library → Update charts remakes it (the old chart is backed up).`}</p>` : ""}</details>`;
 }
@@ -2840,18 +2966,21 @@ const FRET_COLORS = ["#22c55e", "#ef4444", "#eab308", "#3b82f6", "#f97316"], DRU
 const HW_AHEAD = 2.3;  // seconds of notes on screen
 let hw = null;
 const fixCount = (st) => Object.values(st.fix).reduce((n, m) => n + m.size, 0);
+const fixSplit = (st) => { let f = 0, c = 0; Object.values(st.fix).forEach((m) => m.forEach((v) => { if (v.op === "ok") c++; else f++; })); return [f, c]; };
+const SPOT_Q = { note: "Does this note belong here?", frets: "Are these the right frets?", missing: "Is a note missing here?" };
 function closeHighway(force = false) {
   if (!hw) return;
   const n = fixCount(hw);
-  if (n && !force && !confirm(`You have ${n} unsaved fix${n === 1 ? "" : "es"}. Close without saving them?`)) return;
+  if (n && !force && !confirm(`You have ${n} unsaved fix${n === 1 ? "" : "es"} or check${n === 1 ? "" : "s"}. Close without saving them?`)) return;
   cancelAnimationFrame(hw.raf);
-  hw.audios.forEach((a) => { a.pause(); a.removeAttribute("src"); a.load(); });
+  if (hw.audio) { hw.audio.pause(); hw.audio.removeAttribute("src"); hw.audio.load(); }
   document.removeEventListener("keydown", hw.onKey);
   hw.el.remove();
   hw = null;
 }
-async function openHighway(s) {
-  closeHighway(true); stopPreview();
+// show: {part, from, to, review} opens it on a stretch a check flagged; review asks about each note there
+async function openHighway(s, show) {
+  closeHighway(true); stopPreview(); if (listening) listening.pause();
   const el = document.createElement("div"); el.className = "hw";
   el.innerHTML = `<div class="hw-top"><div class="grow ellipsis"><b>${esc(s.title || s.name)}</b> <span class="faint">${esc(s.artist || "")}</span></div>
       <div class="tabs" id="hwparts"></div><button class="btn small" id="hwx">Close</button></div>
@@ -2861,7 +2990,9 @@ async function openHighway(s) {
       <input type="range" id="hwseek" min="0" max="1" step="0.05" value="0" aria-label="Position in the song"><span id="hwlen" class="faint"></span></div>`;
   document.body.append(el);
   // fix: per part, the fixes not saved yet (key -> edit); sel: the chord picked to fix; undo: earlier states
-  const st = hw = { el, audios: [], raf: 0, playing: false, at: 0, t0: 0, part: "", notes: [], frame: 0, fix: {}, sel: null, undo: [], geo: null };
+  // check: {i} while stepping through check spots (chc.spots); seen: per part, the spots dealt with
+  const st = hw = { el, audio: null, raf: 0, playing: false, at: 0, t0: 0, part: "", notes: [], fix: {}, sel: null, undo: [], geo: null,
+    spots: null, check: null, seen: {}, finding: false, stopAt: null };
   const msg = $(".hw-msg", el), cv = $("canvas", el), ctx = cv.getContext("2d"), bar = $("#hwfix", el);
   $("#hwx", el).onclick = () => closeHighway();
   let data;
@@ -2873,40 +3004,48 @@ async function openHighway(s) {
   msg.remove();
   // every note remembers what it is in the chart file: "t<tick>", or "a<n>" for one added here
   let added = 0;
-  parts.forEach((k) => { data.parts[k].forEach((n) => { n[4] = "t" + n[3]; }); st.fix[k] = new Map(); });
+  parts.forEach((k) => { data.parts[k].forEach((n) => { n[4] = "t" + n[3]; }); st.fix[k] = new Map(); st.seen[k] = new Set(); });
+  st.spots = data.spots ? data.spots.spots || {} : null;
   const setPart = (k) => {
-    st.part = k; st.notes = data.parts[k]; st.sel = null;
+    st.part = k; st.notes = data.parts[k]; st.sel = null; st.check = null;
     $("#hwparts", el).innerHTML = parts.map((p) => `<button class="${p === k ? "on" : ""}" data-part="${p}">${p}</button>`).join("");
     $$("[data-part]", el).forEach((b) => b.onclick = () => setPart(b.dataset.part));
     fixBar();
   };
   const len = data.length, seek = $("#hwseek", el), play = $("#hwplay", el);
   seek.max = len; $("#hwlen", el).textContent = mmss(len);
-  // every audio file of the song plays together; the first one that loads keeps the time
-  (s.stems || []).filter((k) => !/^(preview|crowd)/i.test(k)).forEach((k) => {
-    const a = new Audio("/api/audio?" + qs({ folder: s.folder, stem: k }));
-    a.preload = "auto";
-    a.onerror = () => { st.audios = st.audios.filter((x) => x !== a); };
-    st.audios.push(a);
-  });
+  // one audio file, the stems mixed by the server: separate files seek on their own and drift apart.
+  // It keeps the time, so the highway waits while it loads.
+  const audio = st.audio = new Audio("/api/chart/audio?" + qs({ folder: s.folder }));
+  audio.preload = "auto";
+  audio.onwaiting = () => { if (st.playing) play.textContent = "Loading…"; };
+  audio.onplaying = () => { if (st.playing) play.textContent = "Pause"; };
+  audio.onended = () => { if (st.playing) pause(); };
+  audio.onerror = () => { if (hw === st) { toast("Couldn't load this song's audio"); if (st.playing) play.textContent = "Pause"; } };
   const now = () => {
     if (!st.playing) return st.at;
-    const a = st.audios[0];
-    return a ? a.currentTime : st.at + (performance.now() - st.t0) / 1000;
+    return audio.error ? st.at + (performance.now() - st.t0) / 1000 : audio.currentTime;
   };
-  const pause = () => { st.at = now(); st.playing = false; st.audios.forEach((a) => a.pause()); play.textContent = "Play"; fixBar(); };
+  const pause = () => {
+    st.at = now(); st.playing = false; st.stopAt = null; audio.pause(); play.textContent = "Play";
+    if (st.check && spotNow()) { const n = spotChord(spotNow()); st.sel = n ? n[4] : null; }
+    fixBar();
+  };
   const start = () => {
     if (st.at >= len - 0.2) st.at = 0;
     st.sel = null;
-    st.audios.forEach((a) => { try { a.currentTime = st.at; } catch (e) { /* not loaded yet */ } a.play().catch(() => {}); });
-    st.t0 = performance.now(); st.playing = true; play.textContent = "Pause"; fixBar();
+    st.t0 = performance.now(); st.playing = true; play.textContent = audio.readyState >= 3 ? "Pause" : "Loading…";
+    audio.currentTime = st.at;
+    audio.play().catch(() => {});
+    fixBar();
   };
   const toggle = () => (st.playing ? pause() : start());
   play.disabled = false; play.onclick = toggle;
   let dragging = false;
-  const goTo = (t) => { st.at = Math.max(0, Math.min(len, t)); st.t0 = performance.now(); st.audios.forEach((a) => { try { a.currentTime = st.at; } catch (e) { /* not loaded yet */ } }); };
-  seek.oninput = () => { dragging = true; goTo(Number(seek.value)); };
-  seek.onchange = () => { dragging = false; };
+  // while paused only the highway moves; the audio is lined up when it plays again
+  const goTo = (t) => { st.at = Math.max(0, Math.min(len, t)); st.t0 = performance.now(); if (st.playing) audio.currentTime = st.at; };
+  seek.oninput = () => { dragging = true; if (st.playing) audio.pause(); goTo(Number(seek.value)); };  // quiet while dragging
+  seek.onchange = () => { dragging = false; if (st.playing) audio.play().catch(() => {}); };
 
   // ---- tap-to-fix (the owner, on RockWizard's own charts): pause, tap a note, change its lanes ----
   const drumsNow = () => st.part === "drums";
@@ -2915,11 +3054,13 @@ async function openHighway(s) {
   const selNote = () => (st.sel ? st.notes.find((n) => n[4] === st.sel) : null);
   const snapshot = () => { st.undo.push({ part: st.part, notes: st.notes.map((n) => n.slice()), fix: new Map([...st.fix[st.part]].map(([k, v]) => [k, { ...v }])), sel: st.sel }); if (st.undo.length > 200) st.undo.shift(); };
   const record = (n, mask) => {  // what the file note n becomes (mask 0: it goes)
-    const m = st.fix[st.part];
+    const m = st.fix[st.part], sp = spotNow();
+    const tag = (e) => (sp && Math.abs(n[0] - sp.t) < 0.3 ? { ...e, spot: sp.kind } : e);
+    for (const [k, v] of m) if (v.op === "ok" && (v.tick === n[3] || (v.time !== undefined && Math.abs(v.time - n[0]) < 0.09))) m.delete(k);
     if (n[4][0] === "a") {
-      if (mask) m.set(n[4], { op: "add", time: n[0], mask }); else m.delete(n[4]);
+      if (mask) m.set(n[4], tag({ op: "add", time: n[0], mask })); else m.delete(n[4]);
     } else if (mask === n[5]) m.delete(n[4]);  // back to how the chart has it
-    else m.set(n[4], mask ? { op: "set", tick: n[3], mask } : { op: "delete", tick: n[3] });
+    else m.set(n[4], tag(mask ? { op: "set", tick: n[3], mask } : { op: "delete", tick: n[3] }));
   };
   const setMask = (n, mask) => {
     snapshot();
@@ -2949,6 +3090,53 @@ async function openHighway(s) {
     if (!n) return;
     st.sel = n[4]; goTo(n[0] - 0.5); fixBar();
   };
+  const partSpots = () => (st.spots && st.spots[st.part]) || [];
+  function spotNow() { return st.check ? partSpots()[st.check.i] || null : null; }
+  function spotChord(sp) {  // the chart's chord at a spot (none for a "missing" one)
+    if (!sp || sp.kind === "missing") return null;
+    let best = null;
+    for (const n of st.notes) if (Math.abs(n[0] - sp.t) < 0.09 && (!best || Math.abs(n[0] - sp.t) < Math.abs(best[0] - sp.t))) best = n;
+    return best;
+  }
+  const goSpot = (i) => {
+    if (st.playing) pause();
+    const list = partSpots();
+    st.check = { i: Math.max(0, Math.min(i, list.length)) };
+    const sp = spotNow(), n = spotChord(sp);
+    st.sel = n ? n[4] : null;
+    if (sp) goTo(sp.t - 0.5);
+    fixBar();
+  };
+  const looksRight = () => {
+    const sp = spotNow(); if (!sp) return;
+    const m = st.fix[st.part], n = spotChord(sp), key = "ok" + st.check.i;
+    const touched = [...m.values()].some((v) => v.op !== "ok" && Math.abs((v.time ?? (st.notes.find((x) => x[3] === v.tick) || [Infinity])[0]) - sp.t) < 0.3);
+    if (!touched) {
+      if (sp.kind === "missing") { if (!st.notes.some((x) => Math.abs(x[0] - sp.t) < 0.09)) m.set(key, { op: "ok", time: sp.t, spot: sp.kind }); }
+      else if (n && n[4][0] === "t") m.set(key, { op: "ok", tick: n[3], spot: sp.kind });
+    }
+    st.seen[st.part].add(st.check.i); goSpot(st.check.i + 1);
+  };
+  const hearSpot = () => {  // a couple of seconds before the spot, stopping just after it
+    const sp = spotNow(); if (!sp) return;
+    goTo(sp.t - 2); st.stopAt = sp.t + 0.8; start();
+  };
+  const findSpots = async () => {
+    try { await post("/api/chart/spots", { folder: s.folder }); } catch (e) { toast(e.message); return; }
+    st.finding = true; fixBar(); toast("Finding check spots. It's in the queue and takes a minute or two.");
+    pollSpots();
+  };
+  const pollSpots = async () => {
+    while (hw === st && st.finding) {
+      await new Promise((r) => setTimeout(r, 4000));
+      if (hw !== st) return;
+      try {
+        const r = await api("/api/chart?" + qs({ folder: s.folder }));
+        if (r.spots) { st.spots = r.spots.spots || {}; st.finding = false; toast("Check spots are ready"); fixBar(); }
+        else if (!r.spots_job) { st.finding = false; toast("Couldn't find check spots for this song"); fixBar(); }
+      } catch (e) { /* server busy or restarting */ }
+    }
+  };
   const save = async () => {
     const todo = parts.filter((k) => st.fix[k].size);
     for (const k of todo) {
@@ -2956,28 +3144,55 @@ async function openHighway(s) {
         const r = await post("/api/chart/fix", { folder: s.folder, part: k, edits: [...st.fix[k].values()] });
         data.parts[k] = r.parts[k] || []; data.parts[k].forEach((n) => { n[4] = "t" + n[3]; });
         st.fix[k] = new Map();
-        toast(`Saved ${r.fixes} fix${r.fixes === 1 ? "" : "es"} to ${k}. The old chart is in chart backups.`);
+        const said = [r.fixes ? `${r.fixes} fix${r.fixes === 1 ? "" : "es"}` : "", r.checked ? `${r.checked} check${r.checked === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+        toast(`Saved ${said} on ${k}.${r.fixes ? " The old chart is in chart backups." : ""}`);
       } catch (e) { toast(e.message); return; }
     }
+    const was = st.check;
     st.undo = []; st.sel = null; setPart(st.part);
+    if (was) goSpot(was.i);
   };
   function fixBar() {
     if (!data.fixable) return;
-    const n = selNote(), count = fixCount(st), keys = LANE_KEYS();
+    const n = selNote(), count = fixCount(st), [nf, nc] = fixSplit(st), keys = LANE_KEYS();
     const bit = (i) => (drumsNow() ? i : i);  // the buttons are in mask-bit order for both
+    const list = partSpots(), sp = spotNow(), left = list.length - st.seen[st.part].size;
     bar.hidden = false;
-    bar.innerHTML = st.playing && !count ? `<span class="faint">Pause to fix notes.</span>`
-      : `${n ? `<div class="row wrap" style="gap:6px">${keys.map(([name, c], i) => `<button class="lanebtn${n[1] & (1 << bit(i)) ? " on" : ""}" data-lane="${i}" style="--c:${c}" title="${name} (${i + 1})">${name}</button>`).join("")}
+    const q = sp ? (drumsNow() && sp.kind === "frets" ? "Are these the right pads?" : SPOT_Q[sp.kind]) : "";
+    const banner = !st.check ? ""
+      : sp ? `<div class="hw-spot"><b>Spot ${st.check.i + 1} of ${list.length}</b><span>${q}</span><span class="grow"></span>
+          <button class="btn small" id="sphear">Hear it</button><button class="btn small" id="spback"${st.check.i ? "" : " disabled"}>Back</button>
+          <button class="btn small" id="spskip">Skip</button><button class="btn small primary" id="spok" title="Enter">Looks right</button>
+          <button class="btn small" id="spstop">Stop</button></div>`
+      : `<div class="hw-spot"><b>That's all ${list.length} spots.</b><span>${count ? "Save to keep your fixes and checks." : ""}</span><span class="grow"></span>
+          <button class="btn small" id="spback">Back</button><button class="btn small" id="spstop">Stop</button></div>`;
+    const entry = st.check || st.playing ? ""
+      : st.finding ? `<span class="faint">Finding check spots…</span>`
+      : st.spots === null ? `<button class="btn small" id="spfind" title="The model listens to the song again and picks the moments it was least sure about">Find check spots</button>`
+      : list.length ? `<button class="btn small" id="spgo">Check spots (${left > 0 ? left : list.length})</button>` : "";
+    const fixWord = (k) => (k === 1 ? "fix" : "fixes"), checkWord = (k) => (k === 1 ? "check" : "checks");
+    const saveLabel = nf && nc ? `Save ${nf} ${fixWord(nf)}, ${nc} ${checkWord(nc)}` : nf ? `Save ${nf} ${fixWord(nf)}` : `Save ${nc} ${checkWord(nc)}`;
+    bar.innerHTML = `${banner}` + (st.playing && !count && !st.check ? `<span class="faint">Pause to fix notes.</span>`
+      : `${n && !st.playing ? `<div class="row wrap" style="gap:6px">${keys.map(([name, c], i) => `<button class="lanebtn${n[1] & (1 << bit(i)) ? " on" : ""}" data-lane="${i}" style="--c:${c}" title="${name} (${i + 1})">${name}</button>`).join("")}
           <button class="btn small" id="fxdel" title="Delete">Delete</button></div>`
-        : `<span class="faint">${st.playing ? "" : "Tap a note to fix it, or an empty spot on a lane to add one. ← → step through notes."}</span>`}
-      <div class="row" style="gap:8px;margin-left:auto">${st.undo.length ? `<button class="btn small" id="fxundo">Undo</button>` : ""}
-        ${count ? `<button class="btn small primary" id="fxsave">Save ${count} fix${count === 1 ? "" : "es"}</button>` : ""}</div>`;
+        : `<span class="faint">${st.playing ? "" : st.check ? (sp && sp.kind === "missing" ? "Tap a lane at the yellow line to add the missing note." : "") : "Tap a note to fix it, or an empty spot on a lane to add one. ← → step through notes."}</span>`}
+      <div class="row" style="gap:8px;margin-left:auto">${entry}${st.undo.length ? `<button class="btn small" id="fxundo">Undo</button>` : ""}
+        ${count ? `<button class="btn small primary" id="fxsave">${saveLabel}</button>` : ""}</div>`);
     $$("[data-lane]", bar).forEach((b) => b.onclick = () => { const x = selNote(); if (x) setMask(x, x[1] ^ (1 << Number(b.dataset.lane))); });
-    const del = $("#fxdel", bar); if (del) del.onclick = () => { const x = selNote(); if (x) setMask(x, 0); };
-    const u = $("#fxundo", bar); if (u) u.onclick = undo;
-    const sv = $("#fxsave", bar); if (sv) sv.onclick = save;
+    const on = (id, f) => { const b = $(id, bar); if (b) b.onclick = f; };
+    on("#fxdel", () => { const x = selNote(); if (x) setMask(x, 0); });
+    on("#fxundo", undo);
+    on("#fxsave", save);
+    on("#spfind", findSpots);
+    on("#spgo", () => { const i = [...Array(list.length).keys()].find((k) => !st.seen[st.part].has(k)); goSpot(i ?? 0); });
+    on("#spok", looksRight);
+    on("#spskip", () => { st.seen[st.part].add(st.check.i); goSpot(st.check.i + 1); });
+    on("#spback", () => goSpot(st.check.i - 1));
+    on("#sphear", hearSpot);
+    on("#spstop", () => { st.check = null; st.sel = null; fixBar(); });
   }
   setPart(parts[0]);
+  if (data.spots_job) { st.finding = true; fixBar(); pollSpots(); }
   cv.addEventListener("pointerdown", (e) => {
     if (!data.fixable || st.playing || !st.geo) return;
     const g = st.geo, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
@@ -3010,6 +3225,7 @@ async function openHighway(s) {
     else if (data.fixable && !st.playing && !typing) {
       const n = selNote();
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+      else if (e.key === "Enter" && st.check && !["BUTTON"].includes(e.target.tagName)) { e.preventDefault(); looksRight(); }
       else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
       else if (n && /^[1-5]$/.test(e.key)) setMask(n, n[1] ^ (1 << (Number(e.key) - 1)));
@@ -3044,6 +3260,15 @@ async function openHighway(s) {
       ctx.beginPath(); ctx.moveTo(edge(-1, dt), Y(dt)); ctx.lineTo(edge(1, dt), Y(dt)); ctx.stroke();
     }
     const laneW = half * 2 / lanes, lit = new Array(lanes).fill(false);
+    const sp = spotNow();
+    if (sp && data.fixable) {
+      const dd = sp.t - t;
+      if (dd >= -0.05 && dd <= HW_AHEAD) {
+        const d = Math.max(dd, 0), bh = Math.max(10, laneW * 0.5 * sc(d));
+        ctx.fillStyle = "rgba(250, 204, 21, .16)"; ctx.fillRect(edge(-1, d), Y(d) - bh / 2, edge(1, d) - edge(-1, d), bh);
+        ctx.strokeStyle = "rgba(250, 204, 21, .8)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(edge(-1, d), Y(d)); ctx.lineTo(edge(1, d), Y(d)); ctx.stroke();
+      }
+    }
     st.geo = { strikeY, topY, far, half, cx, lanes, laneW, sc, Y };
     const editing = data.fixable && !st.playing;
     const shown = [];
@@ -3099,11 +3324,17 @@ async function openHighway(s) {
     $("#hwtime", el).textContent = mmss(t) || "0:00";
     if (!dragging) seek.value = t;
     if (st.playing && t >= len) { pause(); st.at = 0; }
-    if (st.playing && ++st.frame % 120 === 0 && st.audios.length > 1) {  // keep the other audio files in step
-      const lead = st.audios[0].currentTime;
-      st.audios.slice(1).forEach((a) => { if (Math.abs(a.currentTime - lead) > 0.09) a.currentTime = lead; });
-    }
+    if (st.playing && st.stopAt !== null && t >= st.stopAt) { pause(); if (st.check) goSpot(st.check.i); }
   };
+  if (show) {
+    if (parts.includes(show.part)) setPart(show.part);
+    const there = st.notes.filter((n) => n[0] >= show.from && n[0] < show.to);
+    if (show.review && data.fixable && there.length) {  // each note there, asked about like a check spot
+      st.spots = { ...(st.spots || {}), [st.part]: there.slice(0, 40).map((n) => ({ t: n[0], kind: "note" })) };
+      st.seen[st.part] = new Set();
+      goSpot(0);
+    } else { goTo(show.from - 0.5); fixBar(); }
+  }
   const loop = () => { if (hw !== st) return; st.draw(); st.raf = requestAnimationFrame(loop); };
   loop();
 }

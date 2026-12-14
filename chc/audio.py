@@ -20,6 +20,19 @@ def _run(cmd, data: bytes | None = None):
         raise RuntimeError(r.stderr.decode("utf-8", "replace")[-400:])
 
 
+def mix(files: list, dest: Path) -> Path:
+    """Several audio files of one song added together into one AAC file, which any browser plays
+    and seeks precisely."""
+    cmd = [ffmpeg_exe(), "-y", "-loglevel", "error"]
+    for f in files:
+        cmd += ["-i", str(f)]
+    if len(files) > 1:
+        cmd += ["-filter_complex", f"amix=inputs={len(files)}:duration=longest:normalize=0"]
+    cmd += ["-vn", "-ac", "2", "-ar", "44100", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(dest)]
+    _run(cmd)
+    return dest
+
+
 def to_wav(src: Path, dest: Path) -> Path:
     """Decode any audio file to 44.1 kHz stereo 16-bit wav."""
     _run([ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(src),

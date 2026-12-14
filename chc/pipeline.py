@@ -124,9 +124,10 @@ def model_stems(wav: Path, work: Path, other_wav: Path, bass_wav: Path, on_progr
 
 def chart_stems(guitar_wav: Path, bass_wav: Path, drums_wav: Path, mix_wav: Path,
                 progress=lambda f: None, check=lambda: None, notes_started=lambda: None,
-                vocal_wav: Path | None = None, artist: str = "", title: str = "") -> dict:
+                vocal_wav: Path | None = None, artist: str = "", title: str = "", skip=()) -> dict:
     """Separated stems (wav) and the full mix -> the chart's notes per part plus its tempo map.
-    Shared by making a new song and updating an existing song's chart from its own stems."""
+    Shared by making a new song and updating an existing song's chart from its own stems.
+    skip: instruments the song doesn't have ("drums", ...): left out, whatever their stem picks up."""
     drums_x, sr = audio.read_wav(drums_wav)
     beatmap = None
     if ml.available("mix"):
@@ -144,14 +145,19 @@ def chart_stems(guitar_wav: Path, bass_wav: Path, drums_wav: Path, mix_wav: Path
     other_x, _ = audio.read_wav(guitar_wav)
     bass_x, _ = audio.read_wav(bass_wav)
     feats = {}  # model input features per part, for finding repeated sections
-    if ml.available("drums"):
+    ml.last.clear()  # what the models heard, for this chart's check spots (chc.spots)
+    if "drums" in skip:
+        drum_timed = []
+    elif ml.available("drums"):
         drum_timed, feats["drums"] = ml.drum_notes(drums_x, sr, with_features=True)
     else:
         lane_of = {"K": 0, "S": 1, "H": 2, "C": 4}
         drum_timed = [(t, lane_of[c], False) for t, c in heur_drums]
     check()
     progress(0.6)
-    if ml.available("guitar"):
+    if "guitar" in skip:
+        gtimed = []
+    elif ml.available("guitar"):
         gtimed, feats["guitar"] = ml.fretted_notes("guitar", other_x, sr, with_features=True)
     else:
         att = analysis.guitar_attacks(other_x, sr)
@@ -159,7 +165,9 @@ def chart_stems(guitar_wav: Path, bass_wav: Path, drums_wav: Path, mix_wav: Path
         gtimed = list(zip(gt_, analysis.local_lanes([h for _, h in att], gt_)))
     check()
     progress(0.8)
-    if ml.available("bass"):
+    if "bass" in skip:
+        btimed = []
+    elif ml.available("bass"):
         btimed, feats["bass"] = ml.fretted_notes("bass", bass_x, sr, with_features=True)
     else:
         bp = analysis.pitched_notes(bass_x, sr, 35, 300, sensitivity=1.1, min_gap=0.12)
@@ -180,14 +188,14 @@ def chart_stems(guitar_wav: Path, bass_wav: Path, drums_wav: Path, mix_wav: Path
     check()
     progress(0.9)
     sung = []
-    if vocal_wav is not None and vocals.available():
+    if vocal_wav is not None and "vocals" not in skip and vocals.available():
         try:
             sung = vocals.chart(*audio.read_wav(vocal_wav), artist, title)
         except Exception as e:  # a song without a vocal track still beats no song
             print(f"vocal chart failed: {e}", file=sys.stderr)
     progress(1.0)
     return {"guitar": gtimed, "bass": btimed, "drums": drum_timed, "vocals": sung, "beatmap": beatmap,
-            "bpm": bpm, "offset": offset, "snap": snap}
+            "bpm": bpm, "offset": offset, "snap": snap, "spot_probs": dict(ml.last), "skip": sorted(skip)}
 
 
 def write_chart(song_dir: Path, c: dict, title: str, artist: str, charter: str, length: float,
@@ -211,7 +219,128 @@ def write_chart(song_dir: Path, c: dict, title: str, artist: str, charter: str, 
                     year=d.year if d else "", tiers=tiers, extra=version.fields(c))
     from . import library
     library.save_original(song_dir)  # what the app wrote, to compare hand fixes against later
+    save_spots(song_dir, c.get("spot_probs") or {}, c["lead"])
     return counts
+
+
+def save_spots(song_dir: Path, probs: dict, offset: float) -> None:
+    """The chart's check spots (chc.spots). A chart is still a chart without them."""
+    from . import spots, tidy
+    if not probs:  # nothing heard: an older chart's spots don't fit this one
+        (song_dir / spots.FILE).unlink(missing_ok=True)
+        return
+    try:
+        models = dict(m.split(":", 1) for m in tidy.read_ini(song_dir).get("chc_models", "").split() if ":" in m)
+        spots.save(song_dir, probs, offset, models)
+    except Exception as e:
+        print(f"check spots failed: {e}", file=sys.stderr)
+
+
+SPOT_STEPS = ["Reading the song's audio", "Finding the guitar", "Finding the unsure spots"]
+
+
+def find_spots(song_dir: Path, on_step=lambda i: None, on_progress=lambda frac: None,
+               stop: threading.Event | None = None) -> dict:
+    """Check spots for a chart this app made before charts kept them: the models listen to the
+    song's own stems again (the way update_song does) and nothing in the chart changes."""
+    from . import library, spots
+    stop = stop or threading.Event()
+
+    def check():
+        if stop.is_set():
+            raise Cancelled()
+    if not library.is_ours(song_dir):
+        raise ValueError(f"{song_dir.name} was not made by this app")
+    work = Path(tempfile.mkdtemp(prefix="chc_spots_"))
+    try:
+        on_step(0)
+        on_progress(0.02)
+        wavs = {n: audio.to_wav(song_dir / f"{n}.ogg", work / f"{n}.wav")
+                for n in ("guitar", "bass", "drums", "vocals") if (song_dir / f"{n}.ogg").exists()}
+        waves = [audio.read_wav(w) for w in wavs.values()]
+        n = max(x.shape[-1] for x, _ in waves)
+        mix = sum(np.pad(x, [(0, 0)] * (x.ndim - 1) + [(0, n - x.shape[-1])]) for x, _ in waves)
+        audio.write_wav(work / "mix.wav", mix[None], waves[0][1])
+        check()
+        on_step(1)
+        on_progress(0.1)
+        guitar_wav, bass_wav = model_stems(work / "mix.wav", work, wavs["guitar"], wavs["bass"],
+                                           lambda f: on_progress(0.1 + 0.6 * f), stop)
+        check()
+        on_step(2)
+        on_progress(0.75)
+        ml.last.clear()
+        if ml.available("drums") and "drums" in wavs:
+            ml.drum_notes(*audio.read_wav(wavs["drums"]))
+        check()
+        if ml.available("guitar"):
+            ml.fretted_notes("guitar", *audio.read_wav(guitar_wav))
+        check()
+        if ml.available("bass"):
+            ml.fretted_notes("bass", *audio.read_wav(bass_wav))
+        on_progress(0.95)
+        # the stems in the folder already carry the intro bars, so times line up as they are
+        models = {k: ml.model_tag(k) for k in ("guitar", "bass", "drums") if ml.available(k)}
+        out = spots.save(song_dir, dict(ml.last), 0.0, models)
+        on_progress(1.0)
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+FILL_STEPS = ["Reading the song's audio", "Listening again, closer", "Writing the new notes"]
+FILL_SENSITIVITY = 0.6  # share of the usual note threshold, for a stretch a check says was missed
+
+
+def fill_gap(song_dir: Path, inst: str, spans: list, by: str, on_step=lambda i: None,
+             on_progress=lambda frac: None, stop: threading.Event | None = None) -> int:
+    """A check says an instrument plays in these stretches ((start, end) seconds) but has no notes:
+    the model listens to the song again with a lower bar for what counts as a note, and only what
+    it finds inside them goes into the chart. Nobody has looked at these notes, so they are never
+    training data. Returns how many were added."""
+    from . import fixes, library
+    stop = stop or threading.Event()
+
+    def check():
+        if stop.is_set():
+            raise Cancelled()
+    if not library.is_ours(song_dir):
+        raise ValueError(f"{song_dir.name} was not made by this app")
+    work = Path(tempfile.mkdtemp(prefix="chc_fill_"))
+    try:
+        on_step(0)
+        on_progress(0.02)
+        names = ("drums",) if inst == "drums" else ("guitar", "bass", "drums", "vocals")
+        wavs = {n: audio.to_wav(song_dir / f"{n}.ogg", work / f"{n}.wav")
+                for n in names if (song_dir / f"{n}.ogg").exists()}
+        check()
+        on_step(1)
+        on_progress(0.1)
+        if inst == "drums":
+            notes = [(t, 1 << lane, 0.0, (1 << lane) if tom else 0) for t, lane, tom, *_ in
+                     ml.drum_notes(*audio.read_wav(wavs["drums"]), sensitivity=FILL_SENSITIVITY)]
+        else:
+            waves = [audio.read_wav(w) for w in wavs.values()]
+            n = max(x.shape[-1] for x, _ in waves)
+            mix = sum(np.pad(x, [(0, 0)] * (x.ndim - 1) + [(0, n - x.shape[-1])]) for x, _ in waves)
+            audio.write_wav(work / "mix.wav", mix[None], waves[0][1])
+            guitar_wav, bass_wav = model_stems(work / "mix.wav", work, wavs["guitar"], wavs["bass"],
+                                               lambda f: on_progress(0.1 + 0.6 * f), stop)
+            check()
+            heard = ml.fretted_notes(inst, *audio.read_wav(guitar_wav if inst == "guitar" else bass_wav),
+                                     sensitivity=FILL_SENSITIVITY)
+            notes = [(t, sum(1 << lane for lane in lanes), hold, 0) for t, lanes, hold, *_ in heard]
+        check()
+        on_step(2)
+        on_progress(0.9)
+        edits = [{"op": "add", "time": t, "mask": mask, "hold": hold, "toms": toms} for t, mask, hold, toms in notes
+                 if any(a <= t < b for a, b in spans)]
+        if edits:
+            fixes.apply(song_dir, inst, edits, by, record=False)
+        on_progress(1.0)
+        return len({round(e["time"], 2) for e in edits})
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 UPDATE_STEPS = ["Reading the song's audio", "Finding the guitar", "Finding the beat", "Writing the new notes"]
@@ -256,7 +385,8 @@ def update_song(song_dir: Path, on_step=lambda i: None, on_progress=lambda frac:
         on_progress(0.4)
         c = chart_stems(guitar_wav, bass_wav, wavs["drums"], work / "mix.wav",
                         lambda f: on_progress(0.4 + 0.55 * f), check, lambda: on_step(3),
-                        wavs["vocals"], ini.get("artist", ""), ini.get("name", ""))
+                        wavs["vocals"], ini.get("artist", ""), ini.get("name", ""),
+                        ini.get("chc_skip", "").split())
         c["stems"] = stem_label(guitar_wav, wavs["guitar"])
         c["bass_stems"] = "ft" if bass_wav == wavs["bass"] else "sw"
         check()
@@ -315,7 +445,7 @@ def add_intro(song_dir: Path, dry: bool = False) -> float:
 def make_song(src: Path, artist: str, title: str, songs_dir: Path, charter: str = "",
               model: str = "htdemucs_ft", on_step=lambda i: None,
               on_progress=lambda frac: None, stop: threading.Event | None = None,
-              details=None, cover: Path | None = None) -> Result:
+              details=None, cover: Path | None = None, skip=()) -> Result:
     """Run everything. on_step(i) marks STEPS[i] as started; on_progress is 0..1 overall.
     details (search.Details) fills album/genre/year in song.ini; cover becomes album.jpg."""
     stop = stop or threading.Event()
@@ -346,7 +476,7 @@ def make_song(src: Path, artist: str, title: str, songs_dir: Path, charter: str 
         on_step(2); on_progress(0.72)
         c = chart_stems(guitar_wav, bass_wav, preview_dir / "drums.wav", wav,
                         lambda f: on_progress(0.72 + 0.21 * f), check, lambda: on_step(3),
-                        preview_dir / "vocals.wav", artist, title)
+                        preview_dir / "vocals.wav", artist, title, skip)
         c["stems"] = stem_label(guitar_wav, preview_dir / "other.wav")
         c["bass_stems"] = "ft" if bass_wav == preview_dir / "bass.wav" else "sw"
         check()

@@ -12,6 +12,7 @@ _cache: dict = {}
 _settings: dict = {}  # per-kind decoding thresholds saved in the model file
 _meta: dict = {}  # per-kind feature kind and expected stem source
 _tags: dict = {}  # (model file, mtime) -> fingerprint
+last: dict = {}  # part -> (frame probabilities, note threshold) of the last chart made, for chc.spots
 
 
 def available(kind: str) -> bool:
@@ -180,7 +181,8 @@ def play_settings(kind: str, model: str | None = None) -> dict:
     return settings
 
 
-def fretted_notes(kind: str, wave: np.ndarray, sr: int, with_features=False, style: str = "normal"):
+def fretted_notes(kind: str, wave: np.ndarray, sr: int, with_features=False, style: str = "normal",
+                  sensitivity: float = 1.0):
     """Guitar/bass -> [(time_s, (lanes...), sustain_s, hammer_on or None, confidence)]
     (plus the model's input features with with_features, for finding repeated sections).
     style: "normal", "cleaner" (fewer notes) or "busier" (guitar only: the model that charts more)."""
@@ -192,6 +194,8 @@ def fretted_notes(kind: str, wave: np.ndarray, sr: int, with_features=False, sty
         settings = feedback.tuned(kind, settings, model_tag(kind))
     if style == "cleaner":
         settings["thr"] += CLEANER_THR
+    settings["thr"] *= sensitivity  # under 1: more willing to call something a note
+    last[kind] = (prob, settings["thr"])
     notes = decode_fretted(kind, prob, taps=tail.get("tap"), **settings)
     return (notes, feats) if with_features else notes
 
@@ -274,7 +278,7 @@ def decode_fretted(kind: str, prob: np.ndarray, thr=0.35, ratios=None, hopo=0.5,
     return out
 
 
-def drum_notes(wave: np.ndarray, sr: int, thr=None, with_features=False):
+def drum_notes(wave: np.ndarray, sr: int, thr=None, with_features=False, sensitivity: float = 1.0):
     """Drums -> [(time_s, lane 0-4, is_tom, confidence)] with lane 0 kick, 1 red, 2 yellow, 3 blue, 4 green.
 
     Hits within ~35 ms are one moment of the kit; each moment keeps at most one hit per lane
@@ -284,6 +288,8 @@ def drum_notes(wave: np.ndarray, sr: int, thr=None, with_features=False):
     prob, feats = probabilities("drums", wave, sr, with_features=True)
     if thr is None:
         thr = feedback.tuned("drums", {"thr": _cache["drums"][1]}, model_tag("drums"))["thr"]
+    thr = thr * sensitivity
+    last["drums"] = (prob, thr)
     notes = decode_drums(prob, thr)
     return (notes, feats) if with_features else notes
 

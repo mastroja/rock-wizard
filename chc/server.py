@@ -6,6 +6,7 @@ gets once from the QR code / link in Settings and then keeps as a cookie.
 
     python -m chc.server            (http://127.0.0.1:8765; the desktop app starts it itself, see rockwizard_server.pyw)
 """
+import hashlib
 import json
 import os
 import queue
@@ -27,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import feedback, fixes, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, feedback, fixes, spots, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -103,6 +104,7 @@ class Job:
     by: str = ""              # name of the friend who added it ("" for the owner)
     who: str = ""             # the name of whoever added it, the owner included (activity feed)
     votes: list = field(default_factory=list)  # names of the people who want it sooner
+    note: str = ""            # something to show under it ("no drums")
 
 
 jobs: dict[str, Job] = {}
@@ -115,7 +117,8 @@ GUARDED_ARTISTS = ("taylor swift",)  # charting these takes four popups and a qu
 def add_job(kind, label, steps, by="", who="", **args) -> Job:
     """label is what the queue shows; args (artist, title, path, url...) go to the job runner.
     (Not called 'title': the song's title arrives in args under that name.)"""
-    j = Job(uuid.uuid4().hex[:10], kind, label, steps, args=args, by=by, who=who)
+    note = "no " + " or ".join(args["skip"]) if args.get("skip") else ""
+    j = Job(uuid.uuid4().hex[:10], kind, label, steps, args=args, by=by, who=who, note=note)
     jobs[j.id] = j
     stops[j.id] = threading.Event()
     job_queue.put(j.id)
@@ -152,7 +155,7 @@ def run_convert(j: Job, stop: threading.Event):
             j.progress = start + (1 - start) * f
         res = pipeline.make_song(Path(src), artist, title, staging_dir(), charter=a.get("charter") or cfg.get("charter", ""),
                                  on_step=on_step, on_progress=on_progress, stop=stop,
-                                 details=details, cover=cover)
+                                 details=details, cover=cover, skip=a.get("skip") or ())
         shutil.rmtree(res.preview_dir, ignore_errors=True)
         try:  # same names and capitals as the rest of the library
             res.song_dir = tidy.tidy_one(res.song_dir, artist_map=artist_map())
@@ -173,6 +176,22 @@ def run_update(j: Job, stop: threading.Event):
                                  on_progress=lambda f: setattr(j, "progress", f), stop=stop)
     rep = review.check(folder, live_dir())
     j.result = {"folder": str(folder), "backup": str(saved), "verdict": rep.verdict}
+
+
+def run_spots(j: Job, stop: threading.Event):
+    folder = Path(j.args["folder"])
+    out = pipeline.find_spots(folder, on_step=lambda i: setattr(j, "step", i),
+                              on_progress=lambda f: setattr(j, "progress", f), stop=stop)
+    j.result = {"folder": str(folder), "spots": sum(len(v) for v in out["spots"].values())}
+
+
+def run_fill(j: Job, stop: threading.Event):
+    a = j.args
+    folder = Path(a["folder"])
+    added = pipeline.fill_gap(folder, a["inst"], a["spans"], j.who, on_step=lambda i: setattr(j, "step", i),
+                              on_progress=lambda f: setattr(j, "progress", f), stop=stop)
+    _reviews.pop(str(folder), None)
+    j.result = {"folder": str(folder), "added": added}
 
 
 def run_rechart(j: Job, stop: threading.Event):
@@ -197,7 +216,7 @@ def worker():
         jid = j.id
         j.status = "running"
         try:
-            {"convert": run_convert, "update": run_update, "rechart": run_rechart}[j.kind](j, stops[jid])
+            {"convert": run_convert, "update": run_update, "rechart": run_rechart, "spots": run_spots, "fill": run_fill}[j.kind](j, stops[jid])
             j.status, j.progress, j.step = "done", 1.0, len(j.steps)
             if j.kind == "convert":
                 _people["t"] = 0
@@ -555,14 +574,26 @@ def list_jobs():
     return [public(j) for j in sorted(jobs.values(), key=lambda j: -j.created)][:100]
 
 
+def skipped(value) -> list:
+    """The instruments asked to be left out of a new chart (a list, or "drums,bass")."""
+    names = value.split(",") if isinstance(value, str) else value or []
+    skip = sorted({str(n).strip() for n in names} & set(rechart.TRACK))
+    if set(rechart.INSTS) <= set(skip):
+        raise HTTPException(400, "Leave at least one of guitar, bass or drums on")
+    return skip
+
+
 @app.post("/api/jobs/upload")
-async def job_upload(request: Request, file: UploadFile = File(...), artist: str = Form(""), title: str = Form("")):
+async def job_upload(request: Request, file: UploadFile = File(...), artist: str = Form(""), title: str = Form(""),
+                     skip: str = Form("")):
+    skip = skipped(skip)
     up = Path(tempfile.mkdtemp(prefix="rw_up_")) / Path(file.filename).name
     with open(up, "wb") as f:
         shutil.copyfileobj(file.file, f)
     a, t = search.names_from_file(up.stem)
     j = add_job("convert", f"{artist or a} - {title or t}".strip(" -"), CONVERT_STEPS[1:], by=added_by(request),
-                who=who(request), path=str(up), artist=artist or a, title=title or t, charter=charter_of(request))
+                who=who(request), path=str(up), artist=artist or a, title=title or t, charter=charter_of(request),
+                skip=skip)
     social.log("added", j.who, f"added {j.title}", title=j.title)
     return public(j)
 
@@ -596,7 +627,7 @@ async def job_convert(req: Request):
         return {"gate": "swift", "artist": b.get("artist") or extra.get("channel", ""), "title": b.get("title", "")}
     j = add_job("convert", f"{b.get('artist', '')} - {b.get('title', '')}".strip(" -") or "YouTube song",
                 steps, by=added_by(req), who=who(req), path=b.get("path"), url=b.get("url"), artist=b.get("artist", ""),
-                title=b.get("title", ""), charter=charter_of(req), **extra)
+                title=b.get("title", ""), charter=charter_of(req), skip=skipped(b.get("skip")), **extra)
     social.log("added", j.who, f"added {j.title}", title=j.title)
     return public(j)
 
@@ -943,6 +974,43 @@ def stem_audio(folder: str, stem: str):
         if p.exists():
             return FileResponse(p, media_type="audio/ogg" if ext != ".mp3" else "audio/mpeg")
     raise HTTPException(404)
+
+
+MIXES = ROOT / ".cache" / "mixes"
+MIXES_KEPT = 20
+_mix_lock = threading.Lock()
+
+
+@app.get("/api/chart/audio")
+def chart_audio(folder: str, only: str = ""):
+    """The song as one file for the note highway and the Listen button: its stems mixed together
+    (only: just those, "drums,bass"). Stems played as separate files each seek on their own and
+    drift apart."""
+    f = song_ref(folder)[0]
+    stems = sorted(p for p in f.iterdir() if p.suffix.lower() in (".ogg", ".opus", ".mp3")
+                   and not p.stem.lower().startswith(("preview", "crowd")))
+    if only:
+        stems = [p for p in stems if p.stem in only.split(",")]
+    if not stems:
+        raise HTTPException(404, "This song has no audio")
+    key = "|".join([str(f)] + [f"{p.name}:{p.stat().st_size}:{int(p.stat().st_mtime)}" for p in stems])
+    out = MIXES / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()}.m4a"
+    with _mix_lock:
+        if not out.exists():
+            MIXES.mkdir(parents=True, exist_ok=True)
+            part = out.with_name(out.stem + ".part.m4a")
+            try:
+                audio.mix(stems, part)
+                part.replace(out)
+            except RuntimeError:
+                part.unlink(missing_ok=True)
+                raise HTTPException(422, "This song's audio couldn't be read")
+            for old in sorted(MIXES.glob("*.m4a"), key=lambda p: p.stat().st_mtime, reverse=True)[MIXES_KEPT:]:
+                try:
+                    old.unlink()  # our own cache file, made again when asked for
+                except OSError:
+                    pass  # being played right now
+    return FileResponse(out, media_type="audio/mp4")
 
 
 THUMBS = ROOT / ".cache" / "covers"
@@ -2295,7 +2363,25 @@ def chart_notes(folder: str, request: Request):
     except Exception as e:
         raise HTTPException(422, f"This chart can't be shown: {e}")
     fixable = is_owner(request) and library.is_ours(f) and (f / "notes.mid").exists() and not (f / "notes.chart").exists()
-    return notes | {"artist": a, "title": t, "fixable": fixable}
+    out = notes | {"artist": a, "title": t, "fixable": fixable}
+    if fixable:  # check spots (chc.spots), and whether they're being found right now
+        out["spots"] = spots.load(f)
+        job = next((j for j in jobs.values() if j.kind == "spots" and j.args.get("folder") == str(f)
+                    and j.status in ("queued", "running")), None)
+        out["spots_job"] = public(job) if job else None
+    return out
+
+
+@app.post("/api/chart/spots")
+async def chart_spots(req: Request):
+    """Find the check spots of an older RockWizard chart (a job: the models listen to its stems again)."""
+    require_owner(req)
+    f = our_song((await req.json()).get("folder", ""))
+    for j in jobs.values():
+        if j.kind == "spots" and j.args.get("folder") == str(f) and j.status in ("queued", "running"):
+            return public(j)
+    name = tidy.read_ini(f).get("name") or f.name
+    return public(add_job("spots", f"Check spots: {name}", pipeline.SPOT_STEPS, folder=str(f)))
 
 
 _fix_lock = threading.Lock()
@@ -2315,9 +2401,73 @@ async def chart_fix(req: Request):
             raise HTTPException(400, str(e))
         except (KeyError, TypeError, ValueError) as e:
             raise HTTPException(400, f"Those fixes couldn't be read: {e}")
-    social.log("fixed", who(req), f"fixed {r['fixes']} note{'' if r['fixes'] == 1 else 's'} in {tidy.read_ini(f).get('name') or f.name}",
-               folder=str(f))
+    if r["fixes"]:
+        social.log("fixed", who(req), f"fixed {r['fixes']} note{'' if r['fixes'] == 1 else 's'} in {tidy.read_ini(f).get('name') or f.name}",
+                   folder=str(f))
     return r | preview.notes(f)
+
+
+@app.post("/api/song/remove_part")
+async def song_remove_part(req: Request):
+    """Take an instrument the song doesn't have out of one of RockWizard's charts (backed up first)."""
+    require_owner(req)
+    b = await req.json()
+    f = our_song(b.get("folder", ""))
+    if any(j.status in ("queued", "running") and j.args.get("folder") == str(f) for j in jobs.values()):
+        raise HTTPException(409, "This song has a job running")
+    with _fix_lock:
+        try:
+            rechart.remove_part(f, str(b.get("part", "")))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+async def check_of(req: Request):
+    """(folder, finding) of one thing the checks found on a song, from {folder, key}."""
+    require_owner(req)
+    b = await req.json()
+    f = our_song(b.get("folder", ""))
+    if any(j.status in ("queued", "running") and j.args.get("folder") == str(f) for j in jobs.values()):
+        raise HTTPException(409, "This song has a job running")
+    hit = next((x for x in review.check(f, live_dir()).findings if x.key == b.get("key") and x.level != "info"), None)
+    if hit is None:
+        raise HTTPException(404, "That check isn't there any more")
+    return f, hit
+
+
+@app.post("/api/check/ok")
+async def check_ok(req: Request):
+    """The person looked and it's fine: stop flagging it."""
+    f, hit = await check_of(req)
+    fine = set(tidy.read_ini(f).get("chc_checks_ok", "").split()) | {hit.key}
+    tidy.write_ini(f, {"chc_checks_ok": " ".join(sorted(fine))})
+    _reviews.pop(str(f), None)
+    return {"ok": True}
+
+
+@app.post("/api/check/fix")
+async def check_fix(req: Request):
+    """Do what a check suggests: take out notes where the instrument is nearly silent (at once), or
+    listen again to a stretch that has none (a job)."""
+    f, hit = await check_of(req)
+    if hit.kind == "missed":
+        name = tidy.read_ini(f).get("name") or f.name
+        return {"job": public(add_job("fill", f"Fill in {hit.inst}: {name}", pipeline.FILL_STEPS, who=who(req),
+                                      folder=str(f), inst=hit.inst, spans=hit.times))}
+    if hit.kind != "phantom":
+        raise HTTPException(400, "There's no automatic fix for that one")
+    chart_notes_now = preview.notes(f)["parts"].get(hit.inst, [])
+    edits = [{"op": "delete", "tick": n[3]} for n in chart_notes_now if any(a <= n[0] < b for a, b in hit.times)]
+    if not edits:
+        raise HTTPException(400, "There are no notes there any more")
+    with _fix_lock:
+        try:
+            fixes.apply(f, hit.inst, edits, who(req), record=False)
+        except fixes.Refused as e:
+            raise HTTPException(400, str(e))
+    _reviews.pop(str(f), None)
+    return {"removed": len(edits)}
 
 
 @app.get("/api/invite")
