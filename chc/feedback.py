@@ -8,7 +8,8 @@ by how their charts actually play.
 The owner can also tag what's off ("too many notes"). Tags are votes that nudge how the app turns
 the current model's output into notes: once MIN_VOTES more charts say "too many" than "too few",
 new charts move a step, and further votes move them further. A vote only counts for the model
-that made that chart, so a new model starts clean. Training and test code never sees any of this
+that made that chart, so a new model starts clean, unless model_names.json says it makes the
+same notes as an earlier one ("same_notes_as": a side network added on top), which keeps its votes. Training and test code never sees any of this
 (train/* call ml.decode_*, and only ml.fretted_notes and ml.drum_notes are tuned).
 
 A rating or tag given after the chart was changed by hand (tap-to-fix, an editor) is marked
@@ -17,7 +18,7 @@ import json
 import time
 from pathlib import Path
 
-from . import tidy
+from . import tidy, version
 
 LOG = Path(__file__).resolve().parent.parent / "data" / "feedback.jsonl"
 INSTRUMENTS = ("guitar", "bass", "drums", "vocals")
@@ -132,11 +133,20 @@ def _model_of(row: dict, inst: str) -> str:
     return dict(m.split(":", 1) for m in (row.get("models") or "").split() if ":" in m).get(inst, "")
 
 
+def same_notes(model: str) -> set:
+    """This model and the earlier ones it makes the same notes as (model_names.json "same_notes_as")."""
+    out = set()
+    while model and model not in out:
+        out.add(model)
+        model = (version.registered(model) or {}).get("same_notes_as", "")
+    return out
+
+
 def votes(inst: str, model: str) -> dict:
     """{issue: charts saying too many, minus charts saying too few} for this model."""
-    latest = {}
+    latest, models = {}, same_notes(model)
     for r in _rows():  # oldest first, so a chart's latest tags win
-        if r.get("inst") == inst and "tags" in r and _model_of(r, inst) == model and not r.get("edited"):
+        if r.get("inst") == inst and "tags" in r and _model_of(r, inst) in models and not r.get("edited"):
             latest[(r["song"], r.get("chart", 0))] = r["tags"]
     out = {}
     for tags in latest.values():

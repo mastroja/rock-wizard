@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, feedback, fixes, spots, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, feedback, fixes, shelf, spots, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -145,6 +145,10 @@ def run_convert(j: Job, stop: threading.Event):
         artist, title, details = search.resolve(artist, title, seconds=a.get("seconds") or 0,
                                                 hint=a.get("channel") or "")
         j.title = f"{artist + ' - ' if artist else ''}{title}"
+        found = [] if a.get("anyway") else already_have(artist, title, queued=False)
+        if found:  # stop before the graphics card does anything
+            j.result = {"have": found}
+            raise RuntimeError(f"Not made: you already have {found[0]['artist']} - {found[0]['title']} ({WHERE[found[0]['where']]})")
         cover = search.cover_art(details, tmp / "cover.jpg") if details else None
         start = 0.12 if a.get("url") else 0.0
 
@@ -228,7 +232,7 @@ def worker():
             traceback.print_exc()
             j.status = "cancelled" if stops[jid].is_set() else "failed"
             j.message = str(e).splitlines()[0] if str(e) else e.__class__.__name__
-            if j.status == "failed" and j.kind == "convert":
+            if j.status == "failed" and j.kind == "convert" and not (j.result or {}).get("have"):
                 social.log("failed", j.who, f"had a song that couldn't be charted: {j.title}", title=j.title)
 
 
@@ -402,7 +406,7 @@ merge_devices()
 # ---------- app + access ----------
 app = FastAPI(title="RockWizard")
 _seen = {"pc": 0.0}  # when this PC's own window last asked for anything
-_people = {"t": 0.0, "added": {}, "songs": []}  # every song, and who added it, read from the libraries now and then
+_people = {"t": 0.0, "added": {}, "songs": [], "shelf": []}  # every song, and who added it, read from the libraries now and then
 
 
 @app.middleware("http")
@@ -568,6 +572,37 @@ def body_folder(path: str, base: Path | None = None) -> Path:
     return p
 
 
+def already_have(artist: str, title: str, queued: bool = True) -> list[dict]:
+    """Every version of this song already here: in the game, on the shelf, in staging, or (queued)
+    waiting to be made."""
+    if not title:
+        return []
+    rows = song_index() + _people["shelf"]
+    found = [{"where": r["where"], "artist": r["artist"], "title": r["title"], "ours": r["ours"]}
+             for r in rows if library.same_song(artist, title, r["artist"], r["title"])]
+    if queued:
+        found += [{"where": "queue", "artist": j.args.get("artist", ""), "title": j.args.get("title", ""), "ours": True}
+                  for j in list(jobs.values()) if j.kind == "convert" and j.status in ("queued", "running")
+                  and library.same_song(artist, title, j.args.get("artist", ""), j.args.get("title", ""))]
+    return found
+
+
+WHERE = {"quickplay": "in the game", "shelf": "on the shelf", "staging": "in staging", "queue": "already in the queue"}
+
+
+def have_gate(req: Request, artist: str, title: str, anyway) -> dict | None:
+    """What to answer instead of adding a song that's already here: the owner is asked
+    (and may send it again with anyway), friends are told. None: go ahead."""
+    found = [] if anyway else already_have(artist, title)
+    if not found:
+        return None
+    if not is_owner(req):
+        first = found[0]
+        raise HTTPException(409, f"{first['artist']} - {first['title']} is {WHERE[first['where']]}"
+                                 + (": ask the owner to bring it back" if first["where"] == "shelf" else ""))
+    return {"have": found, "artist": artist, "title": title}
+
+
 # ---------- jobs API ----------
 @app.get("/api/jobs")
 def list_jobs():
@@ -585,15 +620,18 @@ def skipped(value) -> list:
 
 @app.post("/api/jobs/upload")
 async def job_upload(request: Request, file: UploadFile = File(...), artist: str = Form(""), title: str = Form(""),
-                     skip: str = Form("")):
+                     skip: str = Form(""), anyway: str = Form("")):
     skip = skipped(skip)
+    a, t = search.names_from_file(Path(file.filename).stem)
+    gate = have_gate(request, artist or a, title or t, anyway)
+    if gate:
+        return gate
     up = Path(tempfile.mkdtemp(prefix="rw_up_")) / Path(file.filename).name
     with open(up, "wb") as f:
         shutil.copyfileobj(file.file, f)
-    a, t = search.names_from_file(up.stem)
     j = add_job("convert", f"{artist or a} - {title or t}".strip(" -"), CONVERT_STEPS[1:], by=added_by(request),
                 who=who(request), path=str(up), artist=artist or a, title=title or t, charter=charter_of(request),
-                skip=skip)
+                skip=skip, anyway=bool(anyway))
     social.log("added", j.who, f"added {j.title}", title=j.title)
     return public(j)
 
@@ -621,13 +659,17 @@ async def job_convert(req: Request):
         steps = CONVERT_STEPS[1:]
         if not b.get("title"):
             b["artist"], b["title"] = search.names_from_file(Path(b["path"]).stem)
+    gate = have_gate(req, b.get("artist", ""), b.get("title", ""), b.get("anyway"))
+    if gate:
+        return gate
     # a household joke: these artists need the app's popups answered first ("cleared")
     credit = f"{b.get('artist', '')} {extra.get('channel', '')}".lower()
     if not cfg.get("error_off") and not b.get("cleared") and any(name in credit for name in GUARDED_ARTISTS):
         return {"gate": "swift", "artist": b.get("artist") or extra.get("channel", ""), "title": b.get("title", "")}
     j = add_job("convert", f"{b.get('artist', '')} - {b.get('title', '')}".strip(" -") or "YouTube song",
                 steps, by=added_by(req), who=who(req), path=b.get("path"), url=b.get("url"), artist=b.get("artist", ""),
-                title=b.get("title", ""), charter=charter_of(req), skip=skipped(b.get("skip")), **extra)
+                title=b.get("title", ""), charter=charter_of(req), skip=skipped(b.get("skip")),
+                anyway=bool(b.get("anyway")), **extra)
     social.log("added", j.who, f"added {j.title}", title=j.title)
     return public(j)
 
@@ -678,6 +720,17 @@ def job_cancel(jid: str, request: Request):
     return public(j)
 
 
+@app.post("/api/jobs/{jid}/anyway")
+def job_anyway(jid: str, request: Request):
+    """Make a song after all that stopped because a version of it is already here."""
+    require_owner(request)
+    j = jobs.get(jid)
+    if not j or j.status != "failed" or not (j.result or {}).get("have"):
+        raise HTTPException(404)
+    jobs.pop(jid)
+    return public(add_job(j.kind, j.title, j.steps, by=j.by, who=j.who, **{**j.args, "anyway": True}))
+
+
 @app.post("/api/jobs/{jid}/vote")
 def job_vote(jid: str, request: Request):
     """Friends vote for the waiting songs they want sooner; the most wanted is charted next."""
@@ -720,7 +773,7 @@ def scoreboard():
 
 def _library_for_suggestions():
     """The library's songs (as same-song keys) and its artists with how many songs each."""
-    rows = song_index()
+    rows = song_index() + _people["shelf"]
     owned = {library.song_key(r["artist"], r["title"]) for r in rows}
     artists = Counter(search.lead_artist(r["artist"]) for r in rows if r["artist"].strip())
     return owned, artists
@@ -790,6 +843,7 @@ def do_search(q: str):
     # first of all which song is meant: 'song - artist', 'artist song' and a title alone all work
     artist, title, d = search.resolve(*search.parse_query(q), guess=True)
     out["song"] = {"artist": artist, "title": title}
+    out["have"] = already_have(artist, title)
     try:
         out["charts"] = [asdict(c) | {"download_url": c.download_url} for c in search.community_charts(artist, title)]
     except Exception as e:
@@ -811,6 +865,9 @@ def do_search(q: str):
 @app.post("/api/charts/download")
 async def chart_download(req: Request):
     b = await req.json()
+    gate = have_gate(req, b["artist"], b["name"], b.get("anyway"))
+    if gate:
+        return gate
     c = search.Chart(b["name"], b["artist"], b.get("charter", "unknown"), b["md5"])
     by = added_by(req)
     dest = live_dir() if b.get("to") == "live" and live_dir() and not by else staging_dir()
@@ -933,6 +990,107 @@ async def live_remove(req: Request):
     if not n:
         raise HTTPException(500, errs[0])
     _people["t"] = 0  # profiles and set lists stop showing it
+    return {"ok": True}
+
+
+# ---------- the shelf: kept for training, out of the game ----------
+_chart_hashes = {}  # chart file -> (mtime, MD5): how Clone Hero's score file names songs
+NEW_DAYS = 30
+
+
+def _chart_hash(folder: Path) -> str:
+    for name in ("notes.chart", "notes.mid"):
+        path = folder / name
+        if path.exists():
+            seen = _chart_hashes.get(str(path))
+            if not seen or seen[0] != path.stat().st_mtime:
+                seen = _chart_hashes[str(path)] = (path.stat().st_mtime, hashlib.md5(path.read_bytes()).hexdigest())
+            return seen[1]
+    return ""
+
+
+@app.get("/api/shelf")
+def shelf_list(request: Request):
+    """Quickplay and the shelf, small, with what says a song is wanted in the game: how often it and
+    its artist were played (YARG on this PC and the Deck, and Clone Hero), a favourite, a set list,
+    a friend's request, or being new."""
+    require_owner(request)
+    live = live_dir()
+    if not live or not live.exists():
+        raise HTTPException(400, "Set the live folder (Quickplay) in Settings first")
+    files = gamescores.sources(cfg.get("deck_scores", ""))
+    clone_hero = gamescores.clone_hero_plays()
+    songs_played, artists_played = {}, Counter()
+
+    def lead(artist):
+        return social.key_of(search.lead_artist(artist)) if artist.strip() else ""
+    for here, artist, title in gamescores.history(files):
+        artist, title = _tag_free(artist), _tag_free(title)
+        by_where = songs_played.setdefault(library.song_key(artist, title), Counter())
+        by_where["deck" if here == "Steam Deck" else "pc"] += 1
+        artists_played[lead(artist)] += 1
+    hearts, listed, scored = social.kept_keys()
+    keeps = social.shelf_keeps()
+
+    def rows(root):
+        out = []
+        for f in library.song_folders(root) if root.exists() else []:
+            ini = tidy.read_ini(f)
+            a, t = (ini["artist"], ini["name"]) if ini.get("artist") and ini.get("name") else library.names_of(f)
+            a, t = _tag_free(a), _tag_free(t)
+            key = social.song_key(a, t)
+            yarg = Counter()
+            for k in {library.song_key(a, t), library.song_key(t, a)}:
+                yarg += songs_played.get(k, Counter())
+            ch = clone_hero.get(_chart_hash(f), 0) if clone_hero else 0
+            artists_played[lead(a)] += ch  # Clone Hero only says which chart, so its artist comes from here
+            out.append({"folder": str(f), "name": f.name, "artist": a, "title": t, "lead": lead(a),
+                        "pc": yarg["pc"], "deck": yarg["deck"], "ch": ch,
+                        "played": bool(yarg or ch or key in scored),
+                        "key": key, "kept": key in keeps,
+                        "fav": key in hearts, "listed": key in listed, "requested": ini.get("chc_added_by", ""),
+                        "new": time.time() - f.stat().st_ctime < NEW_DAYS * 86400,
+                        "chart": "ours" if library.is_ours(f) else "mine" if library.is_mine(f) else "human"})
+        return out
+    aside = shelf.dir_for(live)
+    here, there = rows(live), rows(aside)
+    for row in here + there:  # once every Clone Hero play is in
+        row["artist_plays"] = artists_played[row["lead"]] if row["lead"] else 0
+    return {"folder": str(aside), "songs": here, "shelved": there, "score_files": len(files),
+            "clone_hero": bool(clone_hero), "new_days": NEW_DAYS}
+
+
+@app.post("/api/shelf/move")
+async def shelf_move(req: Request):
+    """{folders, to: "shelf" or "live"}: move songs out of the game, or back into it."""
+    require_owner(req)
+    b = await req.json()
+    live = live_dir()
+    if not live or not live.exists():
+        raise HTTPException(400, "Set the live folder (Quickplay) in Settings first")
+    if b.get("to") not in ("shelf", "live"):
+        raise HTTPException(400, "Move where?")
+    src, dst = (live, shelf.dir_for(live)) if b["to"] == "shelf" else (shelf.dir_for(live), live)
+    busy = {str(j.args.get("folder")) for j in jobs.values() if j.status in ("queued", "running")}
+    folders = [f for f in b.get("folders") or [] if f not in busy]
+    skipped = [f"{Path(f).name}: it has a job running" for f in b.get("folders") or [] if f in busy]
+    moves, errors = {}, []
+    for f in folders:  # one by one, to say where each went
+        done, why = shelf.move([f], src, dst)
+        errors += why
+        if done:
+            moves[f] = str(done[0])
+        _reviews.pop(f, None)
+    _people["t"] = 0  # profiles, set lists and suggestions look again
+    return {"moved": len(moves), "moves": moves, "errors": skipped + errors}
+
+
+@app.post("/api/shelf/keep")
+async def shelf_keep(req: Request):
+    """{keys, keep}: stop (or start again) suggesting these songs for the shelf."""
+    require_owner(req)
+    b = await req.json()
+    social.shelf_keep([str(k) for k in b.get("keys") or []], bool(b.get("keep")))
     return {"ok": True}
 
 
@@ -1243,24 +1401,18 @@ def library_ours(request: Request, folder: str = ""):
 def library_batch(request: Request, folder: str):
     require_owner(request)
     root = body_folder(folder)
-    have = {}
-    if staging_dir().exists():
-        for f in library.song_folders(staging_dir()):
-            if library.is_ours(f):
-                have[library.song_key(*library.names_of(f))] = f.name
     files = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in AUDIO_EXT
                    and not tidy.is_song_folder(p.parent) and p.stem.lower() not in STEM_NAMES)
     out = []
     for p in files:
         a, t = search.names_from_file(p.stem)
-        out.append({"path": str(p), "file": p.name, "artist": a, "title": t,
-                    "existing": have.get(library.song_key(a, t)) or have.get(library.song_key(t, a))})
+        out.append({"path": str(p), "file": p.name, "artist": a, "title": t, "have": already_have(a, t)})
     return {"folder": str(root), "files": out}
 
 
 def artist_map() -> dict:
-    """How the live library capitalizes each artist (staging songs aren't trusted for this)."""
-    return tidy.artist_spellings(live_dir()) if live_dir() else {}
+    """How the live library and its shelf spell each artist (staging songs aren't trusted for this)."""
+    return tidy.artist_spellings(live_dir(), shelf.dir_for(live_dir())) if live_dir() else {}
 
 
 @app.get("/api/tidy")
@@ -1271,7 +1423,7 @@ def tidy_scan(request: Request, folder: str, parens: bool = True, brackets: bool
     props = tidy.scan(root, parens, brackets, ini, caps, artist_map() if caps else None)
     return {"folder": str(root), "can_undo": tidy.can_undo(root),
             "proposals": [{"path": str(p.path), "name": p.path.name, "new_name": p.new_name, "note": p.note,
-                           "ini_only": p.ini_only, "check": p.check} for p in props]}
+                           "ini_only": p.ini_only, "check": p.check, "changes": p.changes} for p in props]}
 
 
 @app.post("/api/tidy/apply")
@@ -1285,15 +1437,40 @@ async def tidy_apply(req: Request):
     props = tidy.scan(root, b.get("parens", True), b.get("brackets", True), b.get("ini", True), caps, amap)
     for p in props:
         p.selected = str(p.path) in chosen
+    picked = [p for p in props if p.selected and p.ok]
+    before = {str(p.path): _social_key(p.path) for p in picked}
     n, errs = tidy.apply(props, root, b.get("parens", True), b.get("brackets", True), True, caps, amap)
+    _follow_names((before[str(p.path)], p.path.with_name(p.new_name)) for p in picked)
     return {"renamed": n, "errors": errs}
+
+
+def _social_key(folder: Path) -> str:
+    return social.song_key(*library.names_of(folder))
+
+
+def _follow_names(pairs) -> None:
+    """(song key before, folder now) for renamed songs: what's saved about them moves along."""
+    moves = {}
+    for old, folder in pairs:
+        if folder.is_dir():
+            artist, title = library.names_of(folder)
+            moves[old] = (social.song_key(artist, title), artist, title, str(folder))
+    social.rename_songs(moves)
+    _people["t"] = 0
 
 
 @app.post("/api/tidy/undo")
 async def tidy_undo(req: Request):
     require_owner(req)
     b = await req.json()
-    n, errs = tidy.undo(body_folder(b["folder"]))
+    root = body_folder(b["folder"])
+    try:
+        log = json.loads((root / tidy.UNDO_LOG).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log = []
+    before = [(_social_key(Path(e["to"])), Path(e["from"])) for e in log if Path(e["to"]).is_dir()]
+    n, errs = tidy.undo(root)
+    _follow_names(before)
     return {"restored": n, "errors": errs}
 
 
@@ -1301,10 +1478,13 @@ async def tidy_undo(req: Request):
 def dupes(request: Request, folder: str):
     require_owner(request)
     root = body_folder(folder)
-    groups = library.find_duplicates(root)
+    others = {}  # for the game folder, staging and the shelf are checked against it too
+    if live_dir() and root.resolve() == live_dir().resolve():
+        others = {"in staging": staging_dir(), "on the shelf": shelf.dir_for(live_dir())}
+    groups = library.find_duplicates(root, others)
     return {"folder": str(root), "groups": [[{
         "path": str(c.folder), "name": c.folder.name, "artist": c.artist, "title": c.title, "charter": c.charter,
-        "parts": c.parts, "size_mb": round(c.size_mb, 1), "ours": c.ours, "keep": c.keep,
+        "parts": c.parts, "size_mb": round(c.size_mb, 1), "ours": c.ours, "keep": c.keep, "where": c.where,
         "identical": c.identical} for c in g] for g in groups]}
 
 
@@ -1313,6 +1493,7 @@ async def dupes_remove(req: Request):
     require_owner(req)
     b = await req.json()
     n, errs = library.recycle([Path(p) for p in b.get("paths", []) if Path(p).exists()])
+    _people["t"] = 0
     return {"removed": n, "errors": errs}
 
 
@@ -1573,8 +1754,9 @@ def song_index() -> list[dict]:
     minute: it reads every song.ini."""
     if time.time() - _people["t"] < 60:
         return _people["songs"]
-    rows = []
-    for where, root in (("staging", staging_dir()), ("quickplay", live_dir())):
+    rows, shelved = [], []
+    aside = shelf.dir_for(live_dir()) if live_dir() else None
+    for where, root in (("staging", staging_dir()), ("quickplay", live_dir()), ("shelf", aside)):
         if not root or not root.exists():
             continue
         for f in library.song_folders(root):
@@ -1587,20 +1769,20 @@ def song_index() -> list[dict]:
                 length = int(float(ini.get("song_length", "0") or 0)) // 1000
             except ValueError:
                 length = 0
-            rows.append({"folder": str(f), "name": f.name, "artist": _tag_free(a), "title": _tag_free(t),
+            (shelved if where == "shelf" else rows).append({"folder": str(f), "name": f.name, "artist": _tag_free(a), "title": _tag_free(t),
                          "where": where, "ours": ours, "added_by": by,
                          "by": social.key_of(by or owner_name()) if by or ours else "",
                          "tiers": {k: ini.get(f"diff_{k}", "") for k in ("guitar", "bass", "drums", "vocals")},
                          "has_cover": bool(covers), "cover_v": max((int(c.stat().st_mtime) for c in covers), default=0),
                          "length": length, "modified": f.stat().st_mtime, "key": social.song_key(a, t)})
-    _people.update(t=time.time(), songs=rows, added=None)
+    _people.update(t=time.time(), songs=rows, shelf=shelved, added=None)
     return rows
 
 
 def added_counts() -> dict:
     """name key -> {"n": songs they added, "artists": {artist: n}}, from song.ini in staging and
     Quickplay (see song_index)."""
-    rows = song_index()
+    rows = song_index() + _people["shelf"]
     if _people["added"] is None:
         out = {}
         for r in rows:

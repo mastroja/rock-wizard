@@ -69,7 +69,7 @@ button { font: inherit; }
 .dot.busy { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 
-main { padding: 30px 38px 60px; max-width: 1080px; width: 100%; min-width: 0; }
+main { padding: 30px 38px 60px; width: 100%; min-width: 0; }
 .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
 h1 { font-family: var(--display); font-size: 30px; margin: 0; letter-spacing: -.3px; }
 h1::after { content: ""; display: block; width: 46px; height: 4px; margin-top: 8px; border-radius: 99px; background: var(--grad); }
@@ -274,6 +274,29 @@ audio { width: 100%; height: 36px; }
 .player span { font-variant-numeric: tabular-nums; font-size: 12px; }
 .finding .acts { gap: 6px; margin-top: 8px; }
 .finding > .grow .faint { margin-top: 4px; font-size: 13px; }
+.shgroup { padding: 8px 0; border-top: 1px solid var(--border); }
+.shhead { gap: 8px; align-items: center; }
+.shartist, .shsong { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-width: 0; }
+.shsong { padding-left: 24px; }
+.shname { flex: 1; min-width: 0; }
+.shsong .chip, .shplays { flex: none; }
+.shplays { font-size: 12px; }
+.shacts { display: flex; gap: 6px; flex: none; margin-left: auto; }
+.shfilters { display: flex; gap: 10px; }
+.shfilters select { max-width: 100%; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 6px 8px; font: inherit; font-size: 13px; }
+.shfilters select[hidden] { display: none; }
+.shelfbar { position: sticky; bottom: 0; padding: 10px 0 2px; background: var(--surface); }
+.shelfbar .btn { width: 100%; }
+.havebox { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 10px; font-size: 13px; }
+.havebox b { color: var(--warn); }
+.shone { min-width: 88px; }
+.shsong.gone > :not(.shacts) { opacity: .4; }
+.shsong.gone .shname { text-decoration: line-through; }
+@media (max-width: 560px) { .shsong { flex-wrap: wrap; } .shname { flex-basis: calc(100% - 32px); } .shsong .shacts { padding-bottom: 4px; } }
+.song.gone { opacity: .45; }
+.shtap { margin-top: 8px; gap: 6px; font-size: 12px; }
+.shbanner { margin: -4px 0 12px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--accent); font-size: 13px; }
+.shbanner[hidden] { display: none; }
 .drawer .note { margin: -4px 0 14px; }
 .drawer .folds { padding-top: 4px; padding-bottom: 4px; }
 .folds > .fold { padding: 13px 0; border-top: 1px solid var(--border); }
@@ -432,6 +455,11 @@ body::before { content: ""; position: fixed; inset: -20%; z-index: -1; pointer-e
 #main.enter .songs > .song:nth-child(10) { animation-delay: .31s; }
 #main.enter .songs > .song:nth-child(11) { animation-delay: .34s; }
 #main.enter .songs > .song:nth-child(12) { animation-delay: .37s; }
+/* on a wide screen, search results and suggestions sit side by side instead of stretching */
+@media (min-width: 1300px) {
+  #results, #sglist { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); column-gap: 18px; align-content: start; }
+  #results > :not(.result), #sglist > :not(.result) { grid-column: 1 / -1; }
+}
 /* search results and suggestions slide in each time the list changes */
 #results > .result, #sglist > .result { animation: rise .32s cubic-bezier(.2, .8, .2, 1) both; }
 #results > .result:nth-of-type(2), #sglist > .result:nth-child(2) { animation-delay: .04s; }
@@ -754,4 +782,38 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
   .scorerow .setcover { width: 44px; height: 44px; }
   .pctcol b { font-size: 17px; }
   .scorerow .ghost { padding: 4px; }
+}
+
+/* ---------- big screens ---------- */
+/* Everything grows with the screen (--zoom), and pages stop widening before rows and buttons get
+   strung out. Heights given in vh are divided by the zoom, which would otherwise scale them too. */
+:root { --zoom: 1; }
+@media (min-width: 1600px) and (min-height: 750px) { :root { --zoom: 1.15; } }
+@media (min-width: 2200px) and (min-height: 1000px) { :root { --zoom: 1.35; } }
+@media (min-width: 3200px) and (min-height: 1500px) { :root { --zoom: 1.75; } }
+@media (min-width: 761px) {
+  html { zoom: var(--zoom); }
+  .shell { min-height: calc(100vh / var(--zoom)); }
+  .side { height: calc(100vh / var(--zoom)); }
+  main { max-width: 1520px; margin: 0 auto; }
+  .avmodal { max-height: calc(100dvh / var(--zoom) - 32px); }
+  .postmodal .poster svg { max-height: calc(42dvh / var(--zoom)); }
+  .schits { max-height: calc(50dvh / var(--zoom)); }
+  .shelfbar .btn { width: auto; min-width: 280px; display: flex; margin: 0 auto; }
+}
+
+/* long lists and the settings cards sit in two columns, so a name's buttons stay near it */
+@media (min-width: 1600px) {
+  #ulist > .list, #tlist > .list, #shlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; align-items: start; align-content: start; }
+  #ulist > .list > .item:nth-child(2), #tlist > .list > .item:nth-child(2), #shlist > .shgroup:nth-child(-n+2) { border-top: 0; }
+  #shlist > :not(.shgroup):not(.shartist):not(.shsong) { grid-column: 1 / -1; }
+  main:has(> #boardcard) { columns: 2; column-gap: 18px; }
+  main:has(> #boardcard) > .top, main:has(> #boardcard) > #boardcard[open] { column-span: all; }
+  main:has(> #boardcard) > .card { break-inside: avoid; margin: 0 0 14px; }
+}
+
+/* a text box and its button stay together, not at opposite ends of the page */
+@media (min-width: 1100px) {
+  main input.grow, main .searchbox { max-width: 760px; }
+  main .drop.mini { max-width: 760px; }
 }

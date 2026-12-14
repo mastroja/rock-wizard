@@ -302,6 +302,7 @@ def main():
     ap.add_argument("--part", action="store_true",
                     help="also learn, per bar, whether the real chart plays the chord part or the riff (needs --size)")
     ap.add_argument("--init", default=None, help="start from this model's weights (fine-tuning)")
+    ap.add_argument("--index", default=None, help="another song list than the data layout's (train.rhythm)")
     ap.add_argument("--save-every", type=int, default=1000,
                     help="steps between resumable snapshots (also taken when paused)")
     args = ap.parse_args()
@@ -310,7 +311,7 @@ def main():
     out = Path(args.out or f"models/{args.kind}.pt")
     out.parent.mkdir(parents=True, exist_ok=True)
     device = "cuda"
-    layout = data.Layout(args.data, args.dm_src)
+    layout = data.Layout(args.data, args.dm_src, args.index)
     index = layout.index()
     train_items, dm_items, val_dm, val_clean = split_items(layout, args.kind, index)
     if args.max_songs:

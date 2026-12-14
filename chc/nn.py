@@ -63,7 +63,8 @@ def split_tail(model, prob: np.ndarray):
 def from_checkpoint(ck: dict, device, kind: str | None = None):
     """The NoteNet a checkpoint holds, in eval mode, knowing its tail outputs."""
     m = NoteNet(kind or ck.get("kind"), ck.get("hidden", 128), ck["state"]["out.weight"].shape[0],
-                ck.get("context", False), ck.get("down", DOWN), ck.get("layers", 0), ck.get("wide", 1)).to(device)
+                ck.get("context", False), ck.get("down", DOWN), ck.get("layers", 0), ck.get("wide", 1),
+                ck.get("tap_head", 0)).to(device)
     m.load_state_dict(ck["state"])
     m.tail = tail_of(ck)
     m.eval()
@@ -82,13 +83,15 @@ def n_lanes(kind: str) -> int:
 
 class NoteNet(nn.Module):
     def __init__(self, kind: str, hidden: int = 128, n_out: int | None = None, context: bool = False,
-                 down: int = DOWN, layers: int = 0, wide: int = 1):
+                 down: int = DOWN, layers: int = 0, wide: int = 1, tap_head: int = 0):
         """context: also take the whole song's feature profile (features.song_profile) next to
         every window, so the model knows where the music sits in the song's range.
         down: the recurrent layer runs at 1/down of the frame rate.
         layers: self-attention layers after the recurrent one, so any moment can look at similar
         moments anywhere in the window (the same riff earlier in the song), however far away.
-        wide: multiplies the convolution filters."""
+        wide: multiplies the convolution filters.
+        tap_head: channels of a small side network that adds the tap output after the others,
+        reading the same features (train.tap_head). The other outputs don't depend on it."""
         super().__init__()
         self.kind = kind
         self.down = down
@@ -118,8 +121,27 @@ class NoteNet(nn.Module):
                                              batch_first=True, norm_first=True)
             self.attn = nn.TransformerEncoder(one, layers, norm=nn.LayerNorm(2 * hidden), enable_nested_tensor=False)
         self.out = nn.Linear(2 * hidden + width, self.n_out)
+        self.tap_head = None
+        if tap_head:
+            self.tap_head = nn.Sequential(
+                nn.Conv1d(2 * hidden + width, tap_head, 1), nn.ReLU(),
+                nn.Conv1d(tap_head, tap_head, 9, padding=4), nn.ReLU(), nn.Dropout(0.2),
+                nn.Conv1d(tap_head, 1, 1))
+            self.n_out += 1
 
     def forward(self, x, profile=None):  # x: (B, T, F) normalised features; profile: (B, 2F)
+        z = self.trunk(x, profile)
+        y = self.out(z)                                    # logits (B, T, n_out)
+        if self.tap_head is not None:
+            y = torch.cat([y, self.taps(z)], dim=-1)
+        return y
+
+    def taps(self, z):
+        """The tap head's logits (B, T, 1) from trunk features."""
+        return self.tap_head(z.transpose(1, 2)).transpose(1, 2)
+
+    def trunk(self, x, profile=None):
+        """The features (B, T, D) the outputs are read from."""
         if self.in_ch > 1:  # (B, T, ch*F) -> (B, ch, T, F)
             B, T, _ = x.shape
             x = x.view(B, T, self.in_ch, -1).permute(0, 2, 1, 3)
@@ -139,7 +161,7 @@ class NoteNet(nn.Module):
         if self.layers:
             ctx = self.attn(ctx)
         ctx = ctx.repeat_interleave(self.down, dim=1)[:, :T]
-        return self.out(torch.cat([ctx, h], dim=-1))       # logits (B, T, n_out)
+        return torch.cat([ctx, h], dim=-1)
 
 
 @torch.no_grad()

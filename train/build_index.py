@@ -11,6 +11,8 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
+from chc import shelf
+
 from . import data
 from .charts import index_library
 
@@ -55,6 +57,9 @@ if __name__ == "__main__":
     root = Path(args[0])
     out = Path(args[1] if len(args) > 1 else "data/v3/index.json" if v3 else "data/index.json")
     songs = index_library(root, convert_five=v3)
+    aside = shelf.dir_for(root)
+    if aside.is_dir():  # songs taken out of the game are still training songs
+        songs += index_library(aside, convert_five=v3)
     if old_ids:
         keep_ids(songs, old_ids)
     out.parent.mkdir(parents=True, exist_ok=True)

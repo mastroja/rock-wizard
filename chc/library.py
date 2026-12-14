@@ -14,6 +14,7 @@
 import ctypes
 import hashlib
 import re
+import unicodedata
 import shutil
 import sys
 import time
@@ -158,11 +159,47 @@ def backup(folder: Path, label: str, files=None, move=False) -> Path:
 def song_key(artist: str, title: str) -> str:
     """Same-song key: no capitals, tags in brackets, punctuation, '&' vs 'and' or a leading 'The'."""
     def norm(s):
-        s = re.sub(r"[\(\[].*?[\)\]]", " ", (s or "").lower()).replace("&", " and ")
+        s = "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c))  # Öyster = Oyster
+        s = re.sub(r"[\(\[].*?[\)\]]", " ", s.lower()).replace("&", " and ")
         s = re.sub(r"^\s*(\d+\s*[.)-]\s*)", "", s)  # '01. Artist'
         s = re.sub(r"^\s*the\s+", "", s)
         return re.sub(r"[^a-z0-9]+", "", s)
     return f"{norm(artist)}|{norm(title)}"
+
+
+# ---------- "do we already have this?" (looser than song_key: any version counts) ----------
+_TAIL = re.compile(r"\s+-\s+(?:\d{4}\s+)?(?:remaster|live|remix|acoustic|radio|single|album|mono|stereo|demo"
+                   r"|original|edit\b|version|re-?record)[^-]*$", re.I)  # "Song - Remastered 2011"
+_FEAT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s[^()\[\]]*$", re.I)
+
+
+def _title_keys(title: str) -> set:
+    """A title with and without what's in brackets, so "Song (Live)" is "Song" and
+    "(Don't Fear) The Reaper" is also itself without brackets. "(Part 2)" stays."""
+    s = _FEAT.sub("", _TAIL.sub("", (title or "").strip()))
+    bare = re.sub(r"[\(\[](?![^\)\]]*\b(?:part|pt)\b)[^\)\]]*[\)\]]", " ", s, flags=re.I)
+
+    def key(x):
+        x = re.sub(r"^\s*the\s+", "", x.lower())
+        return "" if not x.strip() else tidy._band_key(x)
+    return {key(s), key(bare)} - {""}
+
+
+def _act(artist: str) -> tuple[str, set]:
+    a = _FEAT.sub("", tidy.clean_artist(artist or ""))
+    words = {tidy._band_key(w) for w in re.split(r"[\s,;]+", a) if w} - {"the", "and", ""}
+    return (tidy._band_key(a) if a.strip() else ""), words
+
+
+def same_song(artist: str, title: str, have_artist: str, have_title: str) -> bool:
+    """Whether the second is some version of the first: live, remastered, "feat.", the artist's
+    fuller name, or with the two names the wrong way round."""
+    def match(a, t):
+        if not _title_keys(title) & _title_keys(t):
+            return False
+        (k1, w1), (k2, w2) = _act(artist), _act(a)
+        return not k1 or not k2 or k1 == k2 or bool(w1 and w2 and (w1 <= w2 or w2 <= w1))
+    return match(have_artist, have_title) or bool(artist and have_artist) and match(have_title, have_artist)
 
 
 def names_of(folder: Path) -> tuple[str, str]:
@@ -229,6 +266,7 @@ class Copy:
     chart_hash: str = ""
     keep: bool = False       # the suggested copy to keep
     identical: bool = False  # same chart file as the kept copy: a true leftover duplicate
+    where: str = ""          # which library it's in, when more than one is looked through
 
 
 def describe(folder: Path) -> Copy:
@@ -246,27 +284,50 @@ def describe(folder: Path) -> Copy:
                 max((p.stat().st_mtime for p in files), default=0.0), is_ours(folder), digest)
 
 
-def find_duplicates(root: Path) -> list[list[Copy]]:
-    """Groups (2+) of song folders that are the same song. In each group the suggested copy to
-    keep is marked: a human-made chart over a generated one, then more instruments charted,
-    more audio files, the cleanly named copy, the newer one. Copies whose chart file is identical to the kept one are
-    true leftovers (identical=True); the rest are different versions (live, 2x bass pedal, another
-    charter...) that someone may well want to keep."""
+def find_duplicates(root: Path, others: dict | None = None) -> list[list[Copy]]:
+    """Groups (2+) of song folders that are the same song, in any version (see same_song), in root
+    and in others ({what to call it: folder}). In each group the suggested copy to keep is marked:
+    a human-made chart over a generated one, then more instruments charted, the one in root, more
+    audio files, the cleanly named copy, the newer one. Copies whose chart file is identical to the
+    kept one are true leftovers (identical=True); the rest are different versions (live, 2x bass
+    pedal, another charter...) that someone may well want to keep."""
+    where = {folder: "" for folder in song_folders(root)}
+    for label, other in (others or {}).items():
+        if other and Path(other).exists():
+            for folder in song_folders(other):
+                where.setdefault(folder, label)
+    folders = list(where)
+    names = [names_of(f) for f in folders]
+    parent = list(range(len(folders)))
+
+    def top(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen: dict[str, list] = {}  # title (and, for swapped names, artist) -> songs that have it
+    for i, (a, t) in enumerate(names):
+        keys = _title_keys(t) | _title_keys(a)
+        for j in {j for k in keys for j in seen.get(k, ())}:
+            if top(i) != top(j) and same_song(a, t, *names[j]):
+                parent[top(i)] = top(j)
+        for k in keys:
+            seen.setdefault(k, []).append(i)
     by_key = {}
-    for folder in song_folders(root):
-        a, t = names_of(folder)
-        k1, k2 = song_key(a, t), song_key(t, a)
-        key = k1 if k1 in by_key or k2 not in by_key else k2  # either name order
-        by_key.setdefault(key, []).append(folder)
+    for i, folder in enumerate(folders):
+        by_key.setdefault(top(i), []).append(folder)
     groups = []
     for folders in by_key.values():
         if len(folders) < 2:
             continue
         copies = [describe(f) for f in folders]
+        for c in copies:
+            c.where = where[c.folder]
         # a human chart, more instruments, more audio; between equals the cleanly named copy
         # ("Artist - Song" rather than "... (Live)" / "01. ..."), then the newer one
         clean = lambda c: c.folder.name == tidy.clean_name(c.folder.name) and not c.folder.name[:1].isdigit()
-        best = max(copies, key=lambda c: (not c.ours, len(c.parts), c.audio_files, clean(c),
+        best = max(copies, key=lambda c: (not c.ours, len(c.parts), not c.where, c.audio_files, clean(c),
                                           -len(c.folder.name), c.modified))
         best.keep = True
         for c in copies:

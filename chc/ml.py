@@ -40,7 +40,7 @@ def load(kind: str, device=None):
             fkind = kind
         n_out = ck.get("n_out") or ck["state"]["out.weight"].shape[0]  # older models have 5 outputs
         m = nn.NoteNet(fkind, ck.get("hidden", 128), n_out, ck.get("context", False), ck.get("down", nn.DOWN),
-                       ck.get("layers", 0), ck.get("wide", 1)).to(device)
+                       ck.get("layers", 0), ck.get("wide", 1), ck.get("tap_head", 0)).to(device)
         m.load_state_dict(ck["state"])
         m.tail = nn.tail_of(ck)
         m.eval()

@@ -33,6 +33,7 @@ MATCH_FLOOR = 0.35 # published lyrics are only used if Whisper heard this share 
 MIN_WORDS, MIN_NOTES = 20, 30  # fewer than these: an instrumental, so no vocal track
 LISTEN_AGAIN = 1.0 # seconds of singing without a word that earn a second listen
 BRIDGE = 0.7       # pauses this short don't split a stretch of singing
+LAG = 0.09         # Whisper places words this much earlier than human charters do
 
 
 @dataclass
@@ -364,6 +365,7 @@ def chart(x: np.ndarray, sr: int, artist: str = "", title: str = "") -> list[Not
 
 
 def from_parts(midi: np.ndarray, heard: list[Word], lines: list[list[str]] | None) -> list[Note]:
+    heard = [Word(w.text, w.start + LAG, w.end + LAG, w.line_end) for w in heard]
     words = (align_lyrics(lines, heard, midi) if lines else None) or heard
     if len(words) < MIN_WORDS:
         return []

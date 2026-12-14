@@ -167,7 +167,8 @@ function errorBox({ title, text, button, code, field = false, level = 1, dodges 
       let x, y, n = 0;
       do { x = pad + Math.random() * w; y = pad + Math.random() * h; n++; }
       while (n < 30 && Math.hypot(x + home.width / 2 - e.clientX, y + home.height / 2 - e.clientY) < 170);
-      ok.style.transform = `translate(${Math.round(x - home.left)}px, ${Math.round(y - home.top)}px)`;
+      const z = ok.currentCSSZoom || 1;  // screen pixels back to the button's own
+      ok.style.transform = `translate(${Math.round((x - home.left) / z)}px, ${Math.round((y - home.top) / z)}px)`;
       ok.textContent = left ? pick(TAUNTS) : button;
       return true;
     };
@@ -261,11 +262,22 @@ async function swiftGate(artist, title) {
 const chartSkip = new Set();
 const PARTS_PICK = [["guitar", "Guitar"], ["bass", "Bass"], ["drums", "Drums"], ["vocals", "Vocals"]];
 
-// Adds a song to the queue; null when the checkpoint above turned it away.
+// songs already here, in words; askAnyway: the owner's say before adding another
+const HAVE_WHERE = { quickplay: "in the game", shelf: "on the shelf", staging: "in staging", queue: "in the queue" };
+const haveLines = (have) => have.slice(0, 4).map((h) => `${h.artist ? `${h.artist} – ` : ""}${h.title} (${HAVE_WHERE[h.where]}${
+  h.where === "queue" ? "" : h.ours ? ", RockWizard chart" : ", someone's chart"})`);
+const askAnyway = (have) => confirm(`You already have this:\n\n${haveLines(have).join("\n")}\n\nAdd it anyway?`);
+
+// Adds a song to the queue; null when it's already here, or the checkpoint above turned it away.
 async function startChart(body) {
   armErrorSound();
   body = { ...body, skip: [...chartSkip] };
   let job = await post("/api/jobs/convert", body);
+  if (job.have) {
+    if (!askAnyway(job.have)) return null;
+    body.anyway = true;
+    job = await post("/api/jobs/convert", body);
+  }
   if (job.gate) {
     if (!(await swiftGate(job.artist, job.title))) return null;
     job = await post("/api/jobs/convert", { ...body, cleared: true });
@@ -536,7 +548,12 @@ function pending(f) {
     fd.append("file", f); fd.append("artist", $("#pa").value); fd.append("title", $("#pt").value); fd.append("skip", [...chartSkip].join(","));
     $("#make").disabled = true; $("#make").innerHTML = `<span class="spinner"></span> Uploading…`;
     try {
-      await api("/api/jobs/upload", { method: "POST", body: fd });
+      let j = await api("/api/jobs/upload", { method: "POST", body: fd });
+      if (j.have) {
+        if (!askAnyway(j.have)) { $("#make").disabled = false; $("#make").textContent = "Make my chart"; return; }
+        fd.append("anyway", "1");
+        j = await api("/api/jobs/upload", { method: "POST", body: fd });
+      }
       toast("Added to the queue"); location.hash = "queue";
     } catch (e) { toast(e.message); $("#make").disabled = false; $("#make").textContent = "Make my chart"; }
   };
@@ -564,6 +581,7 @@ async function doSearch() {
         <div class="muted ellipsis">${esc([song.artist, d && d.album, d && d.year, d && d.genre].filter(Boolean).join(" · "))}</div>
         <div class="faint" id="clipnote">Finding a clip…</div></div></div>` : ""}
       ${r.errors.length ? `<p class="chip yellow">${esc(r.errors.join("; "))}</p>` : ""}
+      ${r.have && r.have.length ? `<div class="havebox"><b>You already have this</b>${haveLines(r.have).map((l) => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
       <h2 style="margin-top:16px">Already charted by the community</h2>
       ${r.charts.length ? r.charts.map((c, i) => `
         <div class="result"><div class="grow"><div class="ellipsis"><b>${esc(c.artist)} – ${esc(c.name)}</b></div>
@@ -585,7 +603,14 @@ async function doSearch() {
     $$("[data-chart]", out).forEach((b) => b.onclick = async () => {
       const c = r.charts[b.dataset.chart];
       b.disabled = true; b.innerHTML = `<span class="spinner"></span>`;
-      try { const s = await post("/api/charts/download", c); b.textContent = "Saved ✓"; toast("Saved to " + s.saved); }
+      try {
+        let s = await post("/api/charts/download", c);
+        if (s.have) {
+          if (!askAnyway(s.have)) { b.disabled = false; b.textContent = "Download"; return; }
+          s = await post("/api/charts/download", { ...c, anyway: true });
+        }
+        b.textContent = "Saved ✓"; toast("Saved to " + s.saved);
+      }
       catch (e) { toast(e.message); b.disabled = false; b.textContent = "Download"; }
     });
     $$("[data-video]", out).forEach((b) => b.onclick = async () => {
@@ -608,9 +633,9 @@ async function pickBatch() {
   box.innerHTML = `
     <div class="faint" style="margin:12px 0 6px">${r.files.length} song${r.files.length === 1 ? "" : "s"} in ${esc(r.folder)} · names are looked up again while converting</div>
     <div class="list">${r.files.map((f, i) => `
-      <div class="item"><input type="checkbox" class="bf" data-i="${i}" checked style="width:18px;height:18px;accent-color:var(--accent)">
+      <div class="item"><input type="checkbox" class="bf" data-i="${i}" ${f.have.length ? "" : "checked"} style="width:18px;height:18px;accent-color:var(--accent)">
         <div class="grow"><div class="grid2"><input class="ba" value="${esc(f.artist)}" placeholder="Artist"><input class="bt" value="${esc(f.title)}" placeholder="Song title"></div>
-        <div class="faint" style="margin-top:4px">${esc(f.file)}${f.existing ? ` · <span style="color:var(--warn)">already converted: the old version is backed up and replaced</span>` : ""}</div></div></div>`).join("")}</div>
+        <div class="faint" style="margin-top:4px">${esc(f.file)}${f.have.length ? ` · <span style="color:var(--warn)">you already have ${esc(haveLines(f.have)[0])}; tick to make it anyway</span>` : ""}</div></div></div>`).join("")}</div>
     <button class="btn primary" id="runbatch" style="margin-top:12px" ${r.files.length ? "" : "disabled"}>Convert ${r.files.length} songs</button>`;
   $("#runbatch").onclick = async () => {
     const rows = $$(".item", box);
@@ -618,7 +643,7 @@ async function pickBatch() {
     for (const row of rows) {
       if (!$(".bf", row).checked) continue;
       const f = r.files[$(".bf", row).dataset.i];
-      if (await startChart({ path: f.path, artist: $(".ba", row).value, title: $(".bt", row).value })) n++;
+      if (await startChart({ path: f.path, artist: $(".ba", row).value, title: $(".bt", row).value, anyway: !!f.have.length })) n++;
     }
     toast(`${n} songs added to the queue`); if (n) location.hash = "queue";
   };
@@ -645,6 +670,7 @@ function renderQueue() {
           ${v ? `<span class="chip ${v[0]}">${v[1]}</span>` : ""}
           ${j.status === "queued" ? `<button class="vote${(j.votes || []).includes(S.me.who) ? " on" : ""}" data-vote="${j.id}" title="${esc((j.votes || []).join(", ") || "Vote to chart this one sooner")}">&#9650; <b>${(j.votes || []).length}</b></button>` : ""}<span class="grow"></span>
           ${(j.status === "running" || j.status === "queued") && (owner() || j.by === S.me.name) ? `<button class="btn small" data-cancel="${j.id}">Cancel</button>` : ""}
+          ${j.status === "failed" && j.result && j.result.have && owner() ? `<button class="btn small" data-anyway="${j.id}">Make it anyway</button>` : ""}
           ${j.status === "done" && j.kind !== "spots" ? `<button class="btn primary small" data-review="${esc(j.result.folder)}">Review</button>` : ""}
         </div></div>`;
     }).join("")}</div>` : `<div class="card empty">Nothing in the queue. Make a chart from the Create tab.</div>`,
@@ -654,6 +680,7 @@ function renderQueue() {
     requestAnimationFrame(() => requestAnimationFrame(() => { i.style.width = i.dataset.to + "%"; }));
   });
   $$("[data-cancel]").forEach((b) => b.onclick = async () => { await post(`/api/jobs/${b.dataset.cancel}/cancel`); refresh(); });
+  $$("[data-anyway]").forEach((b) => b.onclick = async () => { b.disabled = true; await post(`/api/jobs/${b.dataset.anyway}/anyway`); refresh(); });
   $$("[data-vote]").forEach((b) => b.onclick = async () => { try { await post(`/api/jobs/${b.dataset.vote}/vote`); } catch (e) { toast(e.message); } refresh(); });
   $$("[data-review]").forEach((b) => b.onclick = () => openReview(b.dataset.review));
   const c = $("#clear"); if (c) c.onclick = async () => { await post("/api/jobs/clear"); refresh().then(renderQueue); };
@@ -1027,6 +1054,15 @@ async function openReview(folder, live = false) {
         + (s.rechart ? rechartHTML(s.rechart) : "")) : ""}
     </div>`;
   $("#x", dr).onclick = closeDrawer;
+  const aside = $("#toshelf", dr);
+  if (aside) aside.onclick = async () => {
+    if (!confirm("Move this song to the shelf?\n\nIt leaves the game, and the Deck at the next sync. Library → Shelf brings it back.")) return;
+    try {
+      const q = await post("/api/shelf/move", { folders: [s.folder], to: "shelf" });
+      if (!q.moved) { toast(q.errors[0] || "Couldn't move it"); return; }
+      toast("On the shelf"); closeDrawer(); if (view() === "live") renderLive();
+    } catch (e) { toast(e.message); }
+  };
   if (stems.length) wireListen(dr, s);
   if (canFix) wireChecks(dr, s, findings, () => refreshAfter(s.folder));
   $("#watch", dr).onclick = () => openHighway(s);
@@ -1151,6 +1187,7 @@ function moreHTML(s, live, local, extra) {
   const gone = removable(s).map((k) => `<button class="btn small" data-rmpart="${k}">Remove ${k}</button>`).join("");
   const items = [
     live && s.ours ? `<button class="btn small" id="unpub">Move back to staging</button>` : "",
+    live && owner() ? `<button class="btn small" id="toshelf" title="Out of the game, kept for training">Move to the shelf</button>` : "",
     !live && s.status !== "reviewed" ? `<button class="btn small" id="rev">Mark reviewed</button>` : "",
     local ? `<button class="btn small" data-open-pc="moonscraper">Open in Moonscraper</button>` : "",
     local ? `<button class="btn small" data-open-pc="folder">${ICON.folder} Folder</button>` : "",
@@ -1182,13 +1219,23 @@ async function renderLive() {
   let r;
   try { [r] = await Promise.all([api("/api/live"), loadHearts()]); } catch (e) { $("#main").innerHTML += `<p class="chip red">${esc(e.message)}</p>`; return; }
   S.live = r;
+  let shelving = false, info = new Map();  // info: folder -> plays, read when shelve mode starts
+  const moved = new Map(), busy = new Set();
+  const playsNote = (folder) => {
+    const p = info.get(folder);
+    if (!p) return "";
+    const n = p.pc + p.deck + p.ch;
+    return n ? `played ${n}×` : p.artist_plays ? `artist played ${p.artist_plays}×` : "never played";
+  };
   $("#main").querySelector(".empty").outerHTML = `
     <div class="row wrap" style="margin-bottom:14px;gap:10px">
       <input id="lq" type="search" class="grow" placeholder="Search ${r.songs.length} songs by title, artist or album" value="${esc(liveQuery)}" style="min-width:200px">
       <div class="tabs">${[["all", "All"], ["fav", "Favourites"], ["ours", "RockWizard"], ["rate", "To rate"], ["mine", "My charts"], ["human", "Human charts"], ["nocover", "No cover"]].map(([k, l]) =>
         `<button class="${liveFilter === k ? "on" : ""}" data-lf="${k}">${l}</button>`).join("")}</div>
       ${sortSelect("live")}
+      ${owner() ? `<button class="btn small" id="lsuggest">Suggested to shelve</button><button class="btn small" id="lshelf">Shelve mode</button>` : ""}
     </div>
+    <div class="shbanner" id="lshbar" hidden>Tap a song to move it to the shelf. Tap it again to bring it back.</div>
     <div id="livegrid"></div>`;
   const draw = () => {
     const q = liveQuery.toLowerCase().trim();
@@ -1196,13 +1243,26 @@ async function renderLive() {
         : liveFilter === "mine" ? s.mine : liveFilter === "human" ? !s.ours : !s.has_cover))
       && (!q || `${s.title} ${s.artist} ${s.album} ${s.name}`.toLowerCase().includes(q)));
     $("#livegrid").innerHTML = songs.length ? `<div class="faint" style="margin-bottom:10px">${songs.length} song${songs.length === 1 ? "" : "s"}</div>
-      <div class="songs">${songs.slice(0, liveShown).map((s) => `<div class="song" data-live="${esc(s.folder)}">${heartHTML(s)}${coverHTML(s)}
+      <div class="songs">${songs.slice(0, liveShown).map((s) => `<div class="song${moved.has(s.folder) ? " gone" : ""}" data-live="${esc(s.folder)}">${shelving ? "" : heartHTML(s)}${coverHTML(s)}
         <div class="meta"><div class="t ellipsis">${esc(s.title || s.name)}</div>
           <div class="faint ellipsis">${esc(s.artist || "Unknown artist")}</div>
-          ${s.ours || s.mine || s.added_by ? `<div class="row wrap" style="margin-top:8px;gap:6px">${s.ours ? `<span class="chip accent">RockWizard</span>` : s.mine ? MY_CHIP : ""}${byChip(s)}</div>` : ""}</div></div>`).join("")}</div>
+          ${s.ours || s.mine || s.added_by ? `<div class="row wrap" style="margin-top:8px;gap:6px">${s.ours ? `<span class="chip accent">RockWizard</span>` : s.mine ? MY_CHIP : ""}${byChip(s)}</div>` : ""}
+          ${shelving ? `<div class="row spread shtap"><span class="faint">${playsNote(s.folder)}</span><span class="chip ${moved.has(s.folder) ? "yellow" : "accent"}">${moved.has(s.folder) ? "Undo" : "Shelve"}</span></div>` : ""}</div></div>`).join("")}</div>
       ${songs.length > liveShown ? `<div style="text-align:center;margin:18px 0"><button class="btn" id="more">Show more (${songs.length - liveShown} left)</button></div>` : ""}`
       : `<div class="card empty">${liveFilter === "fav" && !q ? "No favourites yet. Tap the heart on a song." : "No songs match."}</div>`;
-    $$("[data-live]").forEach((c) => c.onclick = () => openReview(c.dataset.live, true));
+    $$("[data-live]").forEach((c) => c.onclick = async () => {
+      const folder = c.dataset.live;
+      if (!shelving) return openReview(folder, true);
+      if (busy.has(folder)) return;
+      busy.add(folder);
+      const gone = moved.get(folder), to = await shelfMove(gone || folder, gone ? "live" : "shelf");
+      busy.delete(folder);
+      if (!to) return;
+      gone ? moved.delete(folder) : moved.set(folder, to);
+      c.classList.toggle("gone", !gone);  // only this card changes, so nothing jumps under your finger
+      const chip = $(".shtap .chip", c);
+      if (chip) { chip.textContent = gone ? "Shelve" : "Undo"; chip.className = `chip ${gone ? "accent" : "yellow"}`; }
+    });
     $$("[data-heart]", $("#livegrid")).forEach((b) => b.onclick = async (e) => {
       e.stopPropagation();
       try { await toggleHeart(b.dataset.heart); } catch (err) { toast(err.message); }
@@ -1214,6 +1274,17 @@ async function renderLive() {
   $("#lq").oninput = (e) => { clearTimeout(t); t = setTimeout(() => { liveQuery = e.target.value; liveShown = 120; draw(); }, 150); };
   $$("[data-lf]").forEach((b) => b.onclick = () => { liveFilter = b.dataset.lf; liveShown = 120; $$("[data-lf]").forEach((x) => x.classList.toggle("on", x === b)); draw(); });
   wireSort("live", () => { liveShown = 120; draw(); });
+  if ($("#lsuggest")) $("#lsuggest").onclick = () => { libTab = "shelf"; shelfView = "suggest"; location.hash = "library"; };
+  const shelve = $("#lshelf");
+  if (shelve) shelve.onclick = async () => {
+    if (shelving) return renderLive();  // done: read the library again without what was shelved
+    shelving = true;
+    shelve.textContent = "Done shelving"; shelve.classList.add("primary");
+    $("#lshbar").hidden = false;
+    draw();
+    try { info = new Map((await api("/api/shelf")).songs.map((s) => [s.folder, s])); if (shelving && view() === "live") draw(); }
+    catch (e) { /* no play counts, shelving still works */ }
+  };
   draw();
 }
 
@@ -1233,11 +1304,158 @@ function wireFolder(load) {
 
 function renderLibrary() {
   page("Library", "Keep your songs tidy and up to date.", `
-    <div class="tabs" style="margin-bottom:14px">${[["update", "Update charts"], ["tidy", "Tidy names"], ["dupes", "Duplicates"]].map(([k, l]) =>
+    <div class="tabs" style="margin-bottom:14px;flex-wrap:wrap">${[["update", "Update charts"], ["tidy", "Tidy names"], ["dupes", "Duplicates"], ["shelf", "Shelf"]].map(([k, l]) =>
       `<button class="${libTab === k ? "on" : ""}" data-lib="${k}">${l}</button>`).join("")}</div>
     <div id="lib"></div>`);
   $$("[data-lib]").forEach((b) => b.onclick = () => { libTab = b.dataset.lib; renderLibrary(); });
-  ({ update: libUpdate, tidy: libTidy, dupes: libDupes })[libTab]();
+  ({ update: libUpdate, tidy: libTidy, dupes: libDupes, shelf: libShelf })[libTab]();
+}
+
+// ---------- the shelf: songs kept for training but out of the game ----------
+// one song, at once (the callers offer Undo): its new folder, or null when it couldn't move
+async function shelfMove(folder, to) {
+  try {
+    const q = await post("/api/shelf/move", { folders: [folder], to });
+    if (q.moved) return q.moves[folder];
+    toast(q.errors[0] || "Couldn't move it");
+  } catch (e) { toast(e.message); }
+  return null;
+}
+let shelfView = "suggest", shelfShow = "all", shelfArtist = 2, shelfQuery = "";
+async function libShelf() {
+  $("#lib").innerHTML = `<div class="card empty"><span class="spinner"></span></div>`;
+  let r;
+  try { r = await api("/api/shelf"); } catch (e) { $("#lib").innerHTML = `<p class="chip red">${esc(e.message)}</p>`; return; }
+  if (view() !== "library" || libTab !== "shelf") return;
+  const picked = new Set();
+  const moved = new Map();  // rows moved one at a time: folder shown here -> where it went
+  const kept = new Set();   // rows just told to stay, so they stay put with an Undo
+  $("#lib").innerHTML = `<div class="card">
+    <p class="muted" style="margin-top:0">Songs you keep for training the models but don't want in the game. Shelving moves the folder out of the game, and the Deck drops it at the next sync. Bring it back any time; nothing is deleted.</p>
+    <div class="tabs" style="margin-bottom:10px;flex-wrap:wrap">${[["suggest", "Suggested"], ["live", "In the game"], ["shelf", "On the shelf"]].map(([k, l]) =>
+      `<button data-sv="${k}">${l} <span class="faint" data-n="${k}"></span></button>`).join("")}</div>
+    <div class="row wrap" style="gap:10px;margin-bottom:10px">
+      <input id="shq" type="search" class="grow" placeholder="Search by artist or title" value="${esc(shelfQuery)}" style="min-width:180px">
+      <div class="shfilters">
+        <select id="shart" aria-label="Which artists to keep">${[1, 2, 3, 5, 10].map((n) => `<option value="${n}" ${shelfArtist === n ? "selected" : ""}>Keep artists played ${n}+ times</option>`).join("")}</select>
+        <select id="shshow" aria-label="Which songs to show">${[["all", "All, most played first"], ["unplayed", "Never played"]].map(([k, l]) => `<option value="${k}" ${shelfShow === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+      <button class="btn small" id="shall">Tick everything shown</button><button class="btn small" id="shnone">Untick all</button>
+    </div>
+    <p class="faint" id="shwhy" style="margin:0 0 6px"></p>
+    ${r.score_files ? "" : `<p class="chip yellow">No YARG score files found, so songs played there look unplayed</p>`}
+    <div id="shlist"></div>
+    <div class="shelfbar"><button class="btn primary" id="shgo"></button></div></div>`;
+  const all = () => (shelfView === "shelf" ? r.shelved : r.songs);
+  const plays = (s) => s.pc + s.deck + s.ch;
+  const playsText = (s) => [s.pc && `PC ${s.pc}`, s.deck && `Deck ${s.deck}`, s.ch && `Clone Hero ${s.ch}`].filter(Boolean).join(" · ");
+  // ticking a whole artist or everything leaves these alone (bringing back takes them all)
+  const wanted = (s) => shelfView !== "shelf" && (s.played || s.fav || s.listed || s.requested || s.new || s.kept);
+  const suggested = (s) => !s.played && !s.fav && !s.listed && !s.requested && !s.new && !s.kept && s.artist_plays < shelfArtist;
+  const listed = (s) => (shelfView === "suggest" ? suggested(s) || kept.has(s.folder) : shelfView === "shelf" || shelfShow === "all" || !s.played);
+  const shown = () => {
+    const q = shelfQuery.toLowerCase().trim();
+    return all().filter((s) => listed(s) && (!q || `${s.artist} ${s.title} ${s.name}`.toLowerCase().includes(q)));
+  };
+  const free = (s) => !moved.has(s.folder) && !kept.has(s.folder);  // still here to act on
+  const count = () => {
+    const n = picked.size, b = $("#shgo"), back = shelfView === "shelf";
+    b.disabled = !n;
+    b.textContent = n ? (back ? `Bring back ${plural(n, "song")}` : `Move ${plural(n, "song")} to the shelf`) : `Tick songs to ${back ? "bring back" : "shelve"}`;
+    $('[data-n="suggest"]').textContent = r.songs.filter((s) => suggested(s) && !moved.has(s.folder)).length;
+    $('[data-n="live"]').textContent = r.songs.length;
+    $('[data-n="shelf"]').textContent = r.shelved.length;
+  };
+  const rowHTML = (s) => {
+    const gone = moved.has(s.folder), stay = kept.has(s.folder);
+    const buttons = stay ? `<span class="chip accent">kept</span><button class="btn small shone" data-unkeep="${esc(s.folder)}">Undo</button>`
+      : `${shelfView === "suggest" && !gone ? `<button class="btn small" data-keep="${esc(s.folder)}">Keep</button>` : ""}<button class="btn small shone" data-one="${esc(s.folder)}">${gone ? "Undo" : shelfView === "shelf" ? "Bring back" : "Shelve"}</button>`;
+    return `<label class="check shsong${gone ? " gone" : ""}"><input type="checkbox" data-song="${esc(s.folder)}" ${picked.has(s.folder) ? "checked" : ""} ${gone || stay ? "disabled" : ""}>
+      <span class="shname ellipsis">${esc(s.title || s.name)}</span>
+      ${plays(s) ? `<span class="faint shplays">${playsText(s)}</span>` : ""}${s.fav ? `<span class="chip accent">favourite</span>` : ""}${s.listed ? `<span class="chip accent">set list</span>` : ""}${s.requested ? `<span class="chip">from ${esc(s.requested)}</span>` : ""}${s.new ? `<span class="chip">new</span>` : ""}${s.chart === "ours" ? `<span class="chip">RockWizard</span>` : ""}${s.kept && !stay && shelfView === "live" ? `<button class="chip accent" data-unkeep="${esc(s.folder)}" title="Let it be suggested again">kept &#10005;</button>` : ""}
+      <span class="shacts">${buttons}</span></label>`;
+  };
+  const draw = () => {
+    $$("[data-sv]").forEach((b) => b.classList.toggle("on", b.dataset.sv === shelfView));
+    $("#shart").hidden = shelfView !== "suggest";
+    $("#shshow").hidden = shelfView !== "live";
+    const songs = shown();
+    $("#shwhy").textContent = shelfView === "suggest"
+      ? `Never played, by an artist you've played fewer than ${shelfArtist} times, and not a favourite, on a set list, asked for by a friend or added in the last ${r.new_days} days. Keep stops suggesting a song.` : "";
+    const groups = new Map();
+    songs.forEach((s) => { const k = s.artist || "Unknown artist"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); });
+    // suggestions: the artists taking up the most room first; in the game: the most played first
+    const rank = (list) => (shelfView === "suggest" ? list.length : shelfView === "live" && shelfShow === "all" ? list[0].artist_plays : 0);
+    $("#shlist").innerHTML = groups.size ? [...groups].sort((a, b) => rank(b[1]) - rank(a[1]) || a[0].localeCompare(b[0])).map(([artist, list]) => `
+      <div class="shgroup"><div class="row wrap shhead"><label class="check shartist"><input type="checkbox" data-artist="${esc(artist)}"> <b>${esc(artist)}</b>
+        <span class="faint">${plural(list.length, "song")}${list[0].artist_plays ? ` · artist played ${list[0].artist_plays}×` : ""}</span></label>
+        ${shelfView === "suggest" && list.length > 1 ? `<span class="shacts"><button class="btn small" data-keepall="${esc(artist)}">Keep all</button><button class="btn small" data-shelveall="${esc(artist)}">Shelve all</button></span>` : ""}</div>
+      ${list.sort((a, b) => (shelfView === "live" && shelfShow === "all" ? plays(b) - plays(a) : 0) || a.title.localeCompare(b.title)).map(rowHTML).join("")}</div>`).join("")
+      : `<div class="empty">${shelfView === "shelf" && !r.shelved.length ? "Nothing is on the shelf yet." : shelfView === "suggest" && !shelfQuery ? "Nothing to suggest." : "No songs match."}</div>`;
+    wire(groups);
+    count();
+  };
+  // Shelve, Keep and their undos change one row where it is, so the list doesn't jump
+  const redraw = () => { const y = window.scrollY; draw(); window.scrollTo(0, y); };
+  const move = async (list) => {  // shelve (or bring back, on the shelf list) without asking: each row gets an Undo
+    const to = shelfView === "shelf" ? "live" : "shelf";
+    try {
+      const q = await post("/api/shelf/move", { folders: list.map((s) => s.folder), to });
+      Object.entries(q.moves).forEach(([from, now]) => { moved.set(from, now); picked.delete(from); });
+      if (q.errors.length) toast(q.errors[0]);
+    } catch (e) { toast(e.message); }
+    redraw();
+  };
+  const keep = async (list, on) => {
+    try {
+      await post("/api/shelf/keep", { keys: list.map((s) => s.key), keep: on });
+      list.forEach((s) => { s.kept = on; picked.delete(s.folder); on ? kept.add(s.folder) : kept.delete(s.folder); });
+    } catch (e) { toast(e.message); }
+    redraw();
+  };
+  const wire = (groups) => {
+    const by = (folder) => all().find((s) => s.folder === folder);
+    const on = (attr, act) => $$(`[data-${attr}]`, $("#shlist")).forEach((b) => b.onclick = async (e) => {
+      e.preventDefault(); b.disabled = true; await act(b.dataset[attr]);
+    });
+    $$("[data-song]").forEach((c) => c.onchange = () => { c.checked ? picked.add(c.dataset.song) : picked.delete(c.dataset.song); count(); });
+    on("one", async (folder) => {
+      const now = moved.get(folder);
+      if (!now) return move([by(folder)]);
+      if (await shelfMove(now, shelfView === "shelf" ? "shelf" : "live")) moved.delete(folder);
+      redraw();
+    });
+    on("keep", (folder) => keep([by(folder)], true));
+    on("unkeep", (folder) => keep([by(folder)], false));
+    on("keepall", (artist) => keep(groups.get(artist).filter(free), true));
+    on("shelveall", (artist) => move(groups.get(artist).filter(free)));
+    $$("[data-artist]").forEach((c) => c.onchange = () => {
+      const mine = groups.get(c.dataset.artist).filter((s) => free(s) && (!c.checked || !wanted(s)));
+      mine.forEach((s) => (c.checked ? picked.add(s.folder) : picked.delete(s.folder)));
+      $$("[data-song]", c.closest(".shgroup")).forEach((x) => x.checked = picked.has(x.dataset.song));
+      count();
+    });
+  };
+  $$("[data-sv]").forEach((b) => b.onclick = () => { shelfView = b.dataset.sv; picked.clear(); moved.size || kept.size ? libShelf() : draw(); });
+  let t;
+  $("#shq").oninput = (e) => { clearTimeout(t); t = setTimeout(() => { shelfQuery = e.target.value; draw(); }, 200); };
+  $("#shshow").onchange = (e) => { shelfShow = e.target.value; picked.clear(); draw(); };
+  $("#shart").onchange = (e) => { shelfArtist = Number(e.target.value); picked.clear(); draw(); };
+  $("#shall").onclick = () => { shown().filter((s) => !wanted(s) && free(s)).forEach((s) => picked.add(s.folder)); draw(); };
+  $("#shnone").onclick = () => { picked.clear(); draw(); };
+  $("#shgo").onclick = async () => {
+    const to = shelfView === "shelf" ? "live" : "shelf", n = picked.size;
+    if (!confirm(to === "shelf" ? `Move ${plural(n, "song")} to the shelf?\n\nThey leave the game, and the Deck at the next sync. You can bring them back.`
+      : `Bring ${plural(n, "song")} back into the game?`)) return;
+    $("#shgo").disabled = true;
+    try {
+      const q = await post("/api/shelf/move", { folders: [...picked], to });
+      toast(`${to === "shelf" ? "Shelved" : "Brought back"} ${plural(q.moved, "song")}`);
+      if (q.errors.length) alert(q.errors.slice(0, 12).join("\n"));
+      libShelf();
+    } catch (e) { toast(e.message); count(); }
+  };
+  draw();
 }
 
 // ---------- what charted a song (song.ini chc_models / chc_engine, chc.version) ----------
@@ -1300,7 +1518,7 @@ function libTidy() {
       <label class="check"><input type="checkbox" id="oini" ${o.ini ? "checked" : ""}> Artist - Song Title (from song.ini)</label>
       <label class="check"><input type="checkbox" id="opar" ${o.parens ? "checked" : ""}> Remove (parentheses)</label>
       <label class="check"><input type="checkbox" id="obra" ${o.brackets ? "checked" : ""}> Remove [brackets]</label>
-      <label class="check"><input type="checkbox" id="ocap" ${o.caps ? "checked" : ""}> Fix capitals</label></div>
+      <label class="check"><input type="checkbox" id="ocap" ${o.caps ? "checked" : ""}> Fix capitals and band spellings</label></div>
     <div id="tlist" style="margin-top:12px"></div></div>`;
   const opts = () => ({ ini: $("#oini").checked, parens: $("#opar").checked, brackets: $("#obra").checked, caps: $("#ocap").checked });
   const load = async () => {
@@ -1310,7 +1528,7 @@ function libTidy() {
       const r = await api("/api/tidy?" + qs({ folder: $("#tf").value, ...o }));
       box.innerHTML = (r.proposals.length ? `<div class="list">${r.proposals.map((p) => `
         <label class="item check"><input type="checkbox" class="tp" value="${esc(p.path)}" ${p.note ? "disabled" : p.check ? "" : "checked"}>
-          <div class="grow"><div class="faint ellipsis">${esc(p.name)}</div><div class="ellipsis">→ ${p.ini_only ? `<span class="muted">same folder name; fixes the title/artist in song.ini</span>` : esc(p.new_name)}${p.note ? ` <span style="color:var(--warn)">(skipped: ${esc(p.note)})</span>` : ""}${p.check ? ` <span style="color:var(--warn)">(${esc(p.check)})</span>` : ""}</div></div></label>`).join("")}</div>`
+          <div class="grow"><div class="faint ellipsis">${esc(p.name)}</div><div class="ellipsis">→ ${p.ini_only ? `<span class="muted">${esc(p.changes || "fixes the title/artist in song.ini")}</span>` : esc(p.new_name)}${p.note ? ` <span style="color:var(--warn)">(skipped: ${esc(p.note)})</span>` : ""}${p.check ? ` <span style="color:var(--warn)">(${esc(p.check)})</span>` : ""}</div></div></label>`).join("")}</div>`
         : `<div class="empty">All names are already tidy.</div>`) + `
         <div class="row" style="margin-top:12px"><button class="btn primary" id="tapply" ${r.proposals.length ? "" : "disabled"}>Tidy selected</button>
         <button class="btn" id="tundo" ${r.can_undo ? "" : "disabled"}>Undo last rename</button></div>`;
@@ -1326,16 +1544,17 @@ function libTidy() {
 }
 
 function libDupes() {
-  $("#lib").innerHTML = `<div class="card"><p class="muted" style="margin-top:0">The same song more than once. Copies with exactly the same chart are ticked for you; different versions (live, another charter…) are listed but left alone. Removed copies go to the Recycle Bin.</p>
+  $("#lib").innerHTML = `<div class="card"><p class="muted" style="margin-top:0">The same song more than once. With your game folder picked, staging and the shelf are checked too. Copies with exactly the same chart are ticked for you; different versions (live, another charter…) are listed but left alone. Removed copies go to the Recycle Bin.</p>
     ${folderField("df", S.settings.tidy_dir || S.settings.live_dir || S.settings.songs_dir || "")}<div id="dlist" style="margin-top:12px"></div></div>`;
   const load = async () => {
     const box = $("#dlist"); box.innerHTML = `<span class="spinner"></span>`;
     try {
       const r = await api("/api/dupes?" + qs({ folder: $("#df").value }));
+      const others = r.groups.some((g) => g.some((c) => c.where));
       box.innerHTML = r.groups.length ? r.groups.map((g) => `<div style="margin-top:12px"><b>${esc(g[0].artist ? g[0].artist + " - " : "")}${esc(g[0].title)}</b>
         ${g.map((c) => `<label class="item check"><input type="checkbox" class="dp" value="${esc(c.path)}" ${c.identical ? "checked" : ""}>
           <div class="grow"><div class="ellipsis">${esc(c.name)}</div>
-          <div class="faint">${c.keep ? `<span style="color:var(--good)">keep (suggested)</span>` : c.identical ? "same chart as the kept copy" : "different version"} · ${esc(c.charter)} · ${esc(c.parts.join(", ") || "parts not listed")} · ${c.size_mb} MB</div></div></label>`).join("")}</div>`).join("")
+          <div class="faint">${c.where ? `<b>${esc(c.where)}</b> · ` : others ? "<b>in the game</b> · " : ""}${c.keep ? `<span style="color:var(--good)">keep (suggested)</span>` : c.identical ? "same chart as the kept copy" : "different version"} · ${esc(c.charter)} · ${esc(c.parts.join(", ") || "parts not listed")} · ${c.size_mb} MB</div></div></label>`).join("")}</div>`).join("")
         + `<button class="btn primary" id="drm" style="margin-top:14px">Move ticked copies to the Recycle Bin</button>`
         : `<div class="empty">No duplicates found.</div>`;
       const b = $("#drm"); if (b) b.onclick = async () => {
@@ -3195,7 +3414,8 @@ async function openHighway(s, show) {
   if (data.spots_job) { st.finding = true; fixBar(); pollSpots(); }
   cv.addEventListener("pointerdown", (e) => {
     if (!data.fixable || st.playing || !st.geo) return;
-    const g = st.geo, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const g = st.geo, r = cv.getBoundingClientRect(), shrink = r.width ? cv.clientWidth / r.width : 1;
+    const x = (e.clientX - r.left) * shrink, y = (e.clientY - r.top) * shrink;
     if (y < g.topY || y > g.strikeY + g.laneW * 0.3) return;
     const k = g.far + (Math.min(y, g.strikeY) - g.topY) * (1 - g.far) / (g.strikeY - g.topY);
     const dt = (1 / k - 1) * HW_AHEAD / (1 / g.far - 1), t = now() + dt;
@@ -3236,7 +3456,7 @@ async function openHighway(s, show) {
 
   const first = (t) => { let lo = 0, hi = st.notes.length; while (lo < hi) { const m = (lo + hi) >> 1; st.notes[m][0] < t ? lo = m + 1 : hi = m; } return lo; };
   st.draw = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2), w = cv.clientWidth, h = cv.clientHeight;
+    const dpr = Math.min((window.devicePixelRatio || 1) * (cv.currentCSSZoom || 1), 2.5), w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);

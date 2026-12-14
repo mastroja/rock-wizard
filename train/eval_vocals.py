@@ -6,7 +6,6 @@ Pitch and Whisper results are cached in data/v3/vocal_cache, so retuning chc/voc
 Only totals are printed, never lyric text."""
 import argparse
 import json
-from difflib import SequenceMatcher
 from pathlib import Path
 
 import mido
@@ -86,6 +85,18 @@ def joined(lyrics):
     return [w for w in words if w]
 
 
+def common(a, b) -> int:
+    """Words the two lists share in the same order (longest common subsequence). difflib's blocks
+    are greedy: a repeated chorus can swing the count by half."""
+    ids = {}
+    a = [ids.setdefault(w, len(ids)) for w in a]
+    b = np.array([ids.setdefault(w, len(ids)) for w in b], int)
+    row = np.zeros(len(b) + 1, int)
+    for x in a:
+        row[1:] = np.maximum.accumulate(np.maximum(row[1:], row[:-1] + (b == x)))
+    return int(row[-1])
+
+
 def score(ours, theirs, n, tally):
     a, b = timeline([(x.start, x.end, x.pitch) for x in ours], n), timeline(theirs, n)
     tally["their_sung"] += int((b > 0).sum())
@@ -103,7 +114,7 @@ def score(ours, theirs, n, tally):
     tally["our_syl"] += len(ot)
     w1, w2 = joined([x.lyric for x in ours]), joined([h[3] for h in theirs])
     tally["their_words"] += len(w2)
-    tally["word_hits"] += sum(b.size for b in SequenceMatcher(None, w2, w1, autojunk=False).get_matching_blocks())
+    tally["word_hits"] += common(w2, w1)
 
 
 def main():

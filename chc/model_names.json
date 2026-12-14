@@ -1,5 +1,5 @@
 {
-  "_about": "Names of the models the app has used, by file fingerprint (chc.ml.model_tag: first 8 hex of the file's sha1). Each part has a name: guitar Blaze, bass Quake, drums Thunder, beats Pulse (a side model for a style adds its style: Blaze Busy). Versions are major.minor: the major number goes up for a new network or training set, the minor one for tuning, new outputs or a new stem. A trained model that never went into the app has no name; it gets the next version when it is switched in, and its entry is added then. A name never moves to another file. \"was\" is the plain count the app used before (Guitar 1, Guitar 2, ...).",
+  "_about": "Names of the models the app has used, by file fingerprint (chc.ml.model_tag: first 8 hex of the file's sha1). Each part has a name: guitar Blaze, bass Quake, drums Thunder, beats Pulse (a side model for a style adds its style: Blaze Busy). Versions are major.minor: the major number goes up for a new network or training set, the minor one for tuning, new outputs or a new stem. A trained model that never went into the app has no name; it gets the next version when it is switched in, and its entry is added then. A name never moves to another file. \"same_notes_as\": an earlier model this one makes exactly the same notes as (it only adds an output), so it keeps that model's votes. \"was\" is the plain count the app used before (Guitar 1, Guitar 2, ...).",
   "e5c000cf": {"name": "Blaze 1.0", "was": "Guitar 1", "part": "guitar", "since": "2026-10-24", "note": "first learned guitar model"},
   "3173a966": {"name": "Blaze 1.1", "was": "Guitar 2", "part": "guitar", "since": "2026-10-24", "note": "tuned decoding"},
   "b9ac665f": {"name": "Blaze 2.0", "was": "Guitar 3", "part": "guitar", "since": "2026-10-25", "note": "v2 training set"},
@@ -7,6 +7,7 @@
   "1cb37c91": {"name": "Blaze 2.2", "was": "Guitar 5", "part": "guitar", "since": "2026-10-26", "note": "chord-size outputs"},
   "35fecfd4": {"name": "Blaze 3.0", "was": "Guitar 6", "part": "guitar", "since": "2026-11-09", "note": "bigger network"},
   "7cef1138": {"name": "Blaze 3.1", "was": "Guitar 7", "part": "guitar", "since": "2026-11-10", "note": "bigger network, hears the BS-RoFormer guitar stem"},
+  "a0a404b7": {"name": "Blaze 3.2", "was": "Guitar 8", "part": "guitar", "since": "2026-12-14", "note": "tap notes: a small side network on Blaze 3.1, which it leaves untouched (same notes, tap F1 0.311 on test)", "same_notes_as": "7cef1138"},
   "4072ccd8": {"name": "Blaze Busy 1.0", "was": "Guitar Busy 1", "part": "guitar_busier", "since": "2026-10-30", "note": "the Busier style in Rechart: catches more fast notes"},
   "a50a9ec7": {"name": "Quake 1.0", "was": "Bass 1", "part": "bass", "since": "2026-10-24", "note": "first learned bass model"},
   "a713d590": {"name": "Quake 1.1", "was": "Bass 2", "part": "bass", "since": "2026-10-24", "note": "tuned decoding"},

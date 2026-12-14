@@ -76,7 +76,8 @@ header { display: grid; gap: 14px; }
 .tag { font-size: 12px; font-weight: 700; letter-spacing: .3px; color: var(--accent2); text-transform: uppercase; }
 
 /* training numbers */
-.gap-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.gap-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+@media (max-width: 980px) { .gap-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 760px) { .gap-grid { grid-template-columns: 1fr; } }
 .gap { display: grid; gap: 10px; }
 .gap .big { font-family: var(--display); font-size: 40px; font-weight: 800; line-height: 1; }
@@ -132,10 +133,10 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   <h1>Rock<span>Wizard</span></h1>
   <p class="muted" style="font-size:18px">Pick a song and RockWizard writes a playable YARG chart for it: guitar, bass, drums and vocals, on every difficulty. It runs on a home PC, friends use it from their phones, and the charts land on the Steam Deck by themselves. This page lists what it does, how its models have improved, and what's next.</p>
   <div class="status">
-    <span class="pill live"><i></i>Tap-to-fix is live</span>
+    <span class="pill live"><i></i>Live at rockwizard.org</span>
     <span class="pill"><i></i>Blaze 3.1 · Quake 2.2 · Thunder 2.0 in the app</span>
     <span class="pill"><i></i>959 human charts to learn from</span>
-    <span class="pill"><i></i>As of Dec 11, 2026</span>
+    <span class="pill"><i></i>As of Dec 14, 2026</span>
   </div>
 </header>
 
@@ -164,16 +165,21 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         <li><b>Vocals with lyrics</b><span>A PART VOCALS track with pitched notes, lyrics and phrases, for YARG.</span></li>
         <li><b>Repeats charted alike</b><span>A chorus plays the same every time it comes back, like a human chart.</span></li>
         <li><b>Difficulty ratings</b><span>Each part gets a 0–6 rating the game shows.</span></li>
+        <li><b>Only the parts a song has</b><span>Leave drums or bass out of a new chart, or take a part off a charted song.</span></li>
+        <li><b>No repeats</b><span>Before making or downloading a song, it looks for any version already in the game, on the shelf, in Staging or in the queue.</span></li>
       </ul>
     </div>
     <div class="card group">
       <span class="tag">Reviewing and the library</span>
       <ul>
         <li><b>Note highway</b><span>Watch any chart scroll by with the song, for guitar, bass or drums.</span></li>
+        <li><b>Listen</b><span>Play the whole song with just the instruments you pick.</span></li>
+        <li><b>Checks with fixes</b><span>Flags the spots the models were least sure of, and suggests a fix for silent or empty stretches.</span></li>
         <li><b>Staging, then Quickplay</b><span>New charts wait in Staging until you mark them good and publish.</span></li>
         <li><b>Rechart</b><span>Remake one song, Cleaner (fewer notes) or Busier (more fast notes).</span></li>
         <li><b>Update charts</b><span>Remakes the songs that are behind today's models, backing up the old chart first; hand-edited charts are left alone.</span></li>
-        <li><b>Tidy, duplicates, covers</b><span>Fixes "Artist - Title" names, finds duplicate songs, and fetches missing album art.</span></li>
+        <li><b>Tidy, duplicates, covers</b><span>Fixes "Artist - Title" names and makes band spellings match, finds duplicate songs across the game, Staging and the shelf, and fetches missing album art.</span></li>
+        <li><b>The shelf</b><span>Songs you never play leave the game but stay on the PC to learn from. It suggests which, from YARG and Clone Hero play counts.</span></li>
         <li><b>Version records</b><span>Every chart notes which models and charting version made it.</span></li>
         <li><b>Play ratings</b><span>Rate a chart after playing it; ratings tune how future charts are made.</span></li>
       </ul>
@@ -181,7 +187,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     <div class="card group">
       <span class="tag">Backstage with friends</span>
       <ul>
-        <li><b>Join from a phone</b><span>Scan a QR code on the same Wi-Fi (or over Tailscale away from home); it installs like an app.</span></li>
+        <li><b>Join from a phone</b><span>Scan a QR code and it works from anywhere at rockwizard.org; it installs like an app.</span></li>
         <li><b>Profiles and avatars</b><span>A builder or your own photo; songs you add carry your name.</span></li>
         <li><b>Bands</b><span>Names (or roll the dice), logos, band pictures, roles, set lists and a band tee.</span></li>
         <li><b>Gigs</b><span>Gig nights, battle of the bands, likes and posters in several styles.</span></li>
@@ -225,8 +231,14 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       <div class="bar" role="img" aria-label="91% of the way to the human ceiling"><i style="width:91%"></i></div>
       <dl><dt>Measure</dt><dd>right pad F1</dd><dt>Way to the ceiling</dt><dd>91%</dd><dt>Any hit at the right time</dt><dd>0.903</dd></dl>
     </div>
+    <div class="card gap">
+      <h3>Vocals</h3>
+      <div class="big num">91% <small>on pitch</small></div>
+      <div class="bar" role="img" aria-label="91% on pitch"><i style="width:91%"></i></div>
+      <dl><dt>Syllables within 0.1 s</dt><dd>56%</dd><dt>Words matching</dt><dd>77%</dd><dt>Charted singing that's real</dt><dd>65%</dd></dl>
+    </div>
   </div>
-  <p class="faint">F1 runs from 0 to 1 and counts both missed notes and extra notes. "Exact frets" means the note is at the right time and on exactly the same frets as the human's.</p>
+  <p class="faint">F1 runs from 0 to 1 and counts both missed notes and extra notes. "Exact frets" means the note is at the right time and on exactly the same frets as the human's. Vocals aren't a trained model: they were scored on 29 test songs on Dec 14, and have no human ceiling measured yet. "On pitch" counts any octave, within a semitone, while both charts have singing.</p>
 
   <div class="card chart">
     <h3 style="margin-bottom:6px">Guitar, model by model</h3>
@@ -315,22 +327,24 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 <section>
   <div class="card now">
     <span class="tag">New in the app</span>
-    <h2>Tap to fix, and models with names</h2>
-    <p class="muted">Pause the note highway on one of RockWizard's charts, tap a note to change its lanes or delete it, or tap an empty spot to add one. Saving fixes Expert and remakes Hard, Medium and Easy from it, after backing up the old chart. Every fix is logged with the model that made the note, ready for learning from fixes later.</p>
+    <h2>A tidier library, ready for a full band</h2>
+    <p class="muted">The library now looks after itself: unplayed songs can move to the shelf, a song you already have isn't made twice, and names and spellings can be cleaned up in one go. Remote access is done, so the app works from anywhere at rockwizard.org.</p>
     <div class="hopes">
-      <div><b>Fix as you play</b><span>Owner only, and only on RockWizard's own charts. Human charts can't be changed.</span></div>
-      <div><b>A fixed chart stays fixed</b><span>It counts as hand-edited, so Update charts leaves it alone.</span></div>
-      <div><b>Names, not numbers</b><span>Guitar 7, Bass 5, Drums 2 and Beats 1 are now Blaze 3.1, Quake 2.2, Thunder 2.0 and Pulse 1.0.</span></div>
+      <div><b>Shelve in one tap</b><span>A suggested list with Shelve and Keep on every song, and Undo. Nothing is deleted.</span></div>
+      <div><b>Fix what's flagged</b><span>Check the models' least sure moments, or tap any note on the highway to change it.</span></div>
+      <div><b>Lead-ins repaired</b><span>Songs that start right away no longer get a squeezed first bar.</span></div>
     </div>
   </div>
 </section>
 
 <section>
-  <div class="sec-head"><h2>What's next</h2><p class="muted">Training runs one at a time on the graphics card, in this order. Bigger networks and more training on the same charts stopped paying off, so new parts come first.</p></div>
+  <div class="sec-head"><h2>What's next</h2><p class="muted">Stage Tour instruments are on the way, and they work with YARG, so drums and vocals come first. Training runs still go one at a time on the graphics card.</p></div>
   <div class="road">
-    <div class="active"><div><b>Keys</b><span>A keyboard part for songs with piano or synth. 52 human charts to start from, and run 12 already made the stereo stems it needs.</span></div><em>Next</em></div>
+    <div class="active"><div><b>Better vocal timing and words</b><span>Pitch is good, but only a bit over half the syllables start within 0.1 s of the human's, and about a third of the singing charted isn't in the human chart. Tuning this needs no training run.</span></div><em>Next</em></div>
+    <div><div><b>Full-band play test</b><span>Play drums and vocals on RockWizard charts, rate them, and fix drum notes with tap-to-fix.</span></div><em>When the gear arrives</em></div>
+    <div><div><b>Keys</b><span>A keyboard part for songs with piano or synth, if there's something to play it on. 52 human charts to start from, and run 12 already made the stereo stems it needs.</span></div><em>Planned</em></div>
     <div><div><b>Taps on Blaze 3.1</b><span>A small tap output added on top of guitar that leaves its notes exactly as they are, since a separate tap model cost note accuracy.</span></div><em>Planned</em></div>
-    <div><div><b>Rhythm guitar part</b><span>A second guitar part for songs with a rhythm guitar. Only 25 human charts to start from.</span></div><em>Planned</em></div>
+    <div><div><b>Rhythm guitar part</b><span>A second guitar part for songs with a rhythm guitar. Only 25 human charts to start from.</span></div><em>Later</em></div>
     <div><div><b>Note-by-note writer</b><span>A model that writes each note knowing the ones before it, the way a charter does, to close more of the gap to the ceiling.</span></div><em>Later</em></div>
   </div>
   <div class="twocol">
@@ -343,14 +357,13 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     <div class="card">
       <h3 style="margin-bottom:12px">Later</h3>
       <ul class="list">
-        <li><b>Use it from anywhere</b><span>A secure link with logins, so friends don't need to be on the same Wi-Fi.</span></li>
-        <li><b>Library clean-up</b><span>A few artist folder renames, and a new name for the project folder.</span></li>
+        <li><b>Project folder</b><span>A new name for the project folder.</span></li>
       </ul>
     </div>
   </div>
 </section>
 
-<footer>Numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026. Test songs never take part in training or tuning.</footer>
+<footer>Model numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026; vocals from train.eval_vocals and the plans as of Dec 14. Test songs never take part in training or tuning.</footer>
 </div>
 </body>
 </html>

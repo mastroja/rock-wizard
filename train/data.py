@@ -5,17 +5,37 @@ from pathlib import Path
 
 import numpy as np
 
-from chc import features, nn
+from chc import features, nn, shelf
 
 TOL = 0.05  # seconds a detection may be off and still count
 
 
 def load_index(path="data/index.json"):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    songs = json.loads(Path(path).read_text(encoding="utf-8"))
+    for s in songs:
+        follow_to_shelf(s)
+    return songs
+
+
+def follow_to_shelf(song: dict) -> None:
+    """A song moved to the shelf after the index was built: point at it there. Its cached files are
+    named after the id the old folder gave, so that is kept."""
+    old = song["folder"]
+    if Path(old).is_dir():
+        return
+    new = shelf.moved_path(old)
+    if not new or not new.is_dir():
+        return
+    song["id"] = song_id(song)
+    song["folder"] = str(new)
+    song["stems"] = {k: [str(new / Path(p).name) for p in v] for k, v in song.get("stems", {}).items()}
 
 
 def split_of(song: dict) -> str:
-    """train / val / test, from the song's name (split_key keeps a renamed song where it was)."""
+    """train / val / test, from the song's name (split_key keeps a renamed song where it was).
+    An index made for one experiment (train.rhythm) can say "split" itself."""
+    if "split" in song:
+        return song["split"]
     h = zlib.crc32(song.get("split_key", song["name"]).encode("utf-8")) % 100
     return "val" if h < 5 else "test" if h < 10 else "train"
 
@@ -57,11 +77,11 @@ class Layout:
         a better guitar stem: train.separate_sw).
     """
 
-    def __init__(self, version="v2", dm_src="ft"):
-        self.version, self.dm_src = version, dm_src
+    def __init__(self, version="v2", dm_src="ft", index_path=None):
+        self.version, self.dm_src, self.index_path = version, dm_src, index_path
 
     def index(self):
-        return load_index(V3 / "index.json" if self.version == "v3" else "data/index.json")
+        return load_index(self.index_path or (V3 / "index.json" if self.version == "v3" else "data/index.json"))
 
     def clean(self, i, song, kind) -> Path:
         if self.version == "v2":

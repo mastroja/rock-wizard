@@ -36,7 +36,7 @@ def _d() -> dict:
             _data = {}
         for key, empty in (("events", []), ("next_id", 1), ("rev", 0), ("profiles", {}), ("shame", {}),
                            ("hearts", {}), ("setlist", []), ("bands", {}), ("gigs", {}), ("scores", {}),
-                           ("handovers", [])):
+                           ("handovers", []), ("shelf_keep", [])):
             _data.setdefault(key, empty)
     return _data
 
@@ -230,6 +230,61 @@ def heart_counts() -> dict:
             for k in keys:
                 out[k] = out.get(k, 0) + 1
     return out
+
+
+def kept_keys() -> tuple[set, set, set]:
+    """(favourited by anyone, on a set list, with a logged score): song keys."""
+    with _lock:
+        d = _d()
+        hearts = {k for keys in d["hearts"].values() for k in keys}
+        listed = {s["key"] for s in d["setlist"]}
+        listed |= {s["key"] for b in d["bands"].values() for sl in b.get("setlists", []) for s in sl.get("songs", [])}
+        scored = {k.rsplit("|", 2)[0] for rows in d["scores"].values() for k in rows}
+        return hearts, listed, scored
+
+
+def shelf_keeps() -> set:
+    """Song keys the owner said to keep in the game: not suggested for the shelf."""
+    with _lock:
+        return set(_d()["shelf_keep"])
+
+
+def shelf_keep(keys, keep: bool) -> None:
+    with _lock:
+        d = _d()
+        have = set(d["shelf_keep"])
+        d["shelf_keep"] = sorted(have | set(keys) if keep else have - set(keys))
+        _save()
+
+
+def rename_songs(moves: dict) -> None:
+    """A song's artist or title was retyped: hearts, set lists, keeps and scores follow it.
+    moves: {old song key: (new song key, artist, title, folder)}."""
+    moves = {old: v for old, v in moves.items() if old != v[0]}
+    if not moves:
+        return
+    new_key = lambda k: moves[k][0] if k in moves else k
+    with _lock:
+        d = _d()
+        for name, keys in d["hearts"].items():
+            d["hearts"][name] = list(dict.fromkeys(new_key(k) for k in keys))
+        d["shelf_keep"] = sorted({new_key(k) for k in d["shelf_keep"]})
+        lists = [d["setlist"]] + [sl.get("songs", []) for b in d["bands"].values() for sl in b.get("setlists", [])]
+        for songs in lists:
+            for s in songs:
+                if s.get("key") in moves:
+                    s["key"], s["artist"], s["title"], s["folder"] = moves[s["key"]]
+        for name, rows in d["scores"].items():
+            out = {}
+            for k, row in rows.items():
+                key, inst, diff = k.rsplit("|", 2)
+                if key in moves:
+                    row = {**row, "key": moves[key][0], "artist": moves[key][1], "title": moves[key][2]}
+                    k = f"{moves[key][0]}|{inst}|{diff}"
+                if k not in out or row.get("pct", 0) > out[k].get("pct", 0):  # both spellings: the best stays
+                    out[k] = row
+            d["scores"][name] = out
+        _save()
 
 
 # ---------- tonight's setlist ----------

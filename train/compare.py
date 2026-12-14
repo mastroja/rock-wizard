@@ -15,10 +15,13 @@ from chc import nn as cnn
 from . import data, metrics
 
 
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+
 def load(path):
-    ck = torch.load(path, map_location="cuda", weights_only=False)
+    ck = torch.load(path, map_location=DEVICE, weights_only=False)
     kind = ck.get("kind")
-    m = cnn.from_checkpoint(ck, "cuda")
+    m = cnn.from_checkpoint(ck, DEVICE)
     inst = cnn.instrument(kind)
     if Path(path).resolve() == (ml.MODEL_DIR / f"{inst}.pt").resolve() and ml.PLAY_HOLDS.get(ml.model_tag(inst)):
         # the app's own model: score it with the holds rule the app charts with (ml.PLAY_HOLDS)
@@ -62,7 +65,7 @@ def score(inst, ck, kind, model, layout, rows):
         tp = fp = fn = atp = afp = afn = 0
         mix = {"snare": 0, "snare as hat": 0, "hat": 0, "hat as snare": 0}
         for i, s in rows:
-            p = cnn.predict(model, np.load(layout.dm(i, s, kind)), "cuda")
+            p = cnn.predict(model, np.load(layout.dm(i, s, kind)), DEVICE)
             got = ml.decode_drums(p, ck.get("thr"))
             pred = [(d[0], drum_channel(d[1], d[2])) for d in got]
             truth = data.events(s, inst)
@@ -82,7 +85,7 @@ def score(inst, ck, kind, model, layout, rows):
     su = [0, 0, 0]
     tp_ = [0, 0, 0]
     for i, s in rows:
-        p, tail = cnn.split_tail(model, cnn.predict(model, np.load(layout.dm(i, s, kind)), "cuda", tail=True))
+        p, tail = cnn.split_tail(model, cnn.predict(model, np.load(layout.dm(i, s, kind)), DEVICE, tail=True))
         got = ml.decode_fretted(inst, p, taps=tail.get("tap"), **settings)
         tapped = data.taps(s, inst)
         notes += got

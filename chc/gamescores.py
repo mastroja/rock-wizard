@@ -75,6 +75,37 @@ def read_yarg(path: Path) -> list[dict]:
     return out
 
 
+def history(paths) -> list[tuple[str, str, str]]:
+    """(where, artist, title) for every time a song was played, from all these score files; a play
+    that two of them hold is counted once."""
+    seen = {}
+    for path in paths:
+        try:
+            for when, artist, title in _query(path, "select Date, SongArtist, SongName from GameRecords"):
+                seen.setdefault((when, artist or "", title or ""), where(path))
+        except (OSError, sqlite3.Error):
+            pass
+    return [(here, artist, title) for (_, artist, title), here in seen.items()]
+
+
+CLONE_HERO_SCORES = Path.home() / "AppData" / "LocalLow" / "srylain Inc_" / "Clone Hero" / "scoredata.bin"
+
+
+def clone_hero_plays(path: Path = CLONE_HERO_SCORES) -> dict[str, int]:
+    """{MD5 of a chart file: times played} from Clone Hero's score file; {} if there is none or it
+    isn't laid out as expected. It has no song names, only these hashes."""
+    try:
+        data = Path(path).read_bytes()
+        count, at, out = int.from_bytes(data[4:8], "little"), 8, {}
+        for _ in range(count):
+            scores = data[at + 16]
+            out[data[at:at + 16].hex()] = int.from_bytes(data[at + 17:at + 20], "little")
+            at += 20 + 16 * scores
+        return out if at == len(data) else {}
+    except (OSError, IndexError):
+        return {}
+
+
 def profiles(paths) -> list[dict]:
     """Every YARG profile next to these score files, played or not: [{"id", "name", "where", "plays"}].
     Bots are left out."""

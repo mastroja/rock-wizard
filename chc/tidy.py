@@ -45,6 +45,13 @@ def _key(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", plain.lower().replace("&", "and"))
 
 
+def _band_key(name: str) -> str:
+    """One act however it's punctuated: "&" or "and", "Blink-182" or "Blink 182", "Oyster" or "Öyster".
+    Keeps letters of every alphabet, so two different non-Latin names never look alike."""
+    plain = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch))
+    return re.sub(r"[\W_]", "", plain.lower().replace("&", "and")) or _lkey(name)
+
+
 def _same_title(a: str, b: str) -> bool:
     """Same song title; "One/Two" in a song.ini is "One & Two" in a folder name."""
     return _key(a) == _key(b) or _key(a.replace("/", "&")) == _key(b) or _key(a) == _key(b.replace("/", "&"))
@@ -89,6 +96,20 @@ def clean_name(name: str, parens: bool = True, brackets: bool = True) -> str:
     return out if out else name  # never produce an empty name
 
 
+def clean_artist(name: str, parens: bool = True, brackets: bool = True) -> str:
+    """Remove tags after an artist's name ("Cream (WaveGroup)" -> "Cream"). Only what trails the
+    name, so a name that starts with brackets ("(hed) p.e.") stays whole."""
+    kinds = ([r"\([^()]*\)"] if parens else []) + ([r"\[[^\[\]]*\]"] if brackets else [])
+    if not kinds:
+        return name
+    out = name.strip()
+    while True:
+        less = re.sub(rf"(?<=\S)\s+(?:{'|'.join(kinds)})$", "", out)
+        if less == out:
+            return out
+        out = less
+
+
 @dataclass
 class Proposal:
     path: Path
@@ -97,6 +118,7 @@ class Proposal:
     selected: bool = True
     ini_only: bool = False  # the folder name is fine; only song.ini's capitals change
     check: str = ""     # why it starts unticked: only a person can say which spelling is right
+    changes: str = ""   # what changes inside song.ini
 
     @property
     def ok(self) -> bool:
@@ -155,8 +177,9 @@ def _lkey(name: str) -> str:
 
 
 def artist_spellings(*roots: Path) -> dict:
-    """How the library capitalizes each artist: {lowercased artist: most common spelling}.
-    Only capitals are learned, never other spellings ('&' vs 'and', 'Blink 182' vs 'Blink-182')."""
+    """How the library spells each artist: {lowercased artist, in any spelling: the one to use}.
+    Spellings of one act ('&' or 'and', 'Blink 182' or 'Blink-182') become the one most songs
+    have, or the one with its accents."""
     seen: dict[str, Counter] = {}
 
     def walk(d: Path):
@@ -166,9 +189,9 @@ def artist_spellings(*roots: Path) -> dict:
             return
         for c in kids:
             if is_song_folder(c):
-                a = read_ini(c).get("artist", "").strip()
+                a = clean_artist(read_ini(c).get("artist", ""))  # "Cream (WaveGroup)" counts as Cream
                 if a and "<" not in a:
-                    seen.setdefault(_lkey(a), Counter())[" ".join(a.split())] += 1
+                    seen.setdefault(_band_key(a), Counter())[" ".join(a.split())] += 1
             else:
                 walk(c)
     for r in roots:
@@ -182,7 +205,17 @@ def artist_spellings(*roots: Path) -> dict:
         inner = sum(ch.isupper() for w in words for ch in w[1:])
         small_low = sum(1 for i, w in enumerate(words) if 0 < i < len(words) - 1 and w in SMALL)
         return inner, small_low, count
-    return {k: _plain_small_words(max(c.items(), key=rank)[0]) for k, c in seen.items() if k}
+    out = {}
+    for names in seen.values():
+        forms: dict[str, list] = {}  # the same letters and punctuation, whatever the capitals
+        for name, count in names.items():
+            forms.setdefault(_lkey(name), []).append((name, count))
+        # which spelling: accents, then how many songs have it; then which capitals of that one
+        # (on a tie, the spaced-out one: "Sum 41" over "Sum41")
+        best = max(forms, key=lambda f: (_accents(f), sum(n for _, n in forms[f]), len(f.split()), f))
+        use = _plain_small_words(max(forms[best], key=rank)[0])
+        out.update({f: use for f in forms})
+    return out
 
 
 def _plain_small_words(artist: str) -> str:
@@ -266,8 +299,10 @@ def scan(root: Path, parens: bool = True, brackets: bool = True, from_ini: bool 
         for c in kids:
             if is_song_folder(c):
                 new = proposed_name(c, parens, brackets, from_ini, caps, artist_map)
-                if new == c.name and from_ini and _ini_fixes(c, parens, brackets, caps, artist_map):
-                    found.append(Proposal(c, new, ini_only=True))
+                fixes = _ini_fixes(c, parens, brackets, caps, artist_map)
+                changes = _changes(*fixes) if fixes else ""
+                if new == c.name and from_ini and fixes:
+                    found.append(Proposal(c, new, ini_only=True, changes=changes))
                 elif new != c.name:
                     target = c.with_name(new)
                     note = ""
@@ -278,7 +313,7 @@ def scan(root: Path, parens: bool = True, brackets: bool = True, from_ini: bool 
                     else:
                         taken.add(target)
                     check = "" if note else _word_change(clean_name(c.name, parens, brackets), new)
-                    found.append(Proposal(c, new, note, selected=not (note or check), check=check))
+                    found.append(Proposal(c, new, note, selected=not (note or check), check=check, changes=changes))
             else:
                 walk(c)
     walk(root)
@@ -321,12 +356,23 @@ def _ini_fixes(folder: Path, parens: bool, brackets: bool, caps: bool = False,
         if m.group(2).lower() == "name":
             value = clean_name(value, parens, brackets)
             value = fix_case(value) if caps else value
-        elif caps:
-            value = fix_case(value, artist_map)
+        else:
+            value = clean_artist(value, parens, brackets)
+            value = fix_case(value, artist_map) if caps else value
         if value.strip() != m.group(3).strip():  # only real changes, not stray spaces
             lines[i] = m.group(1) + value + m.group(4)
     new = "".join(lines)
     return (text, new) if new != text else None
+
+
+def _changes(old: str, new: str) -> str:
+    """What the song.ini fixes change, e.g. 'artist "Cream (WaveGroup)" → "Cream"'."""
+    pairs = []
+    for a, b in zip(old.splitlines(), new.splitlines()):
+        if a != b:
+            key, _, was = a.partition("=")
+            pairs.append(f'{key.strip().lower()} "{was.strip()}" → "{b.partition("=")[2].strip()}"')
+    return ", ".join(pairs)
 
 
 def _fix_ini(folder: Path, parens: bool, brackets: bool, caps: bool = False,

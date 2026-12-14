@@ -32,7 +32,7 @@ ENGINES = {
 }
 PARTS = ("guitar", "bass", "drums")
 MODELS = Path(__file__).resolve().parent.parent / "models"
-VOCALS = "whisper-turbo"
+VOCALS = "whisper-turbo-2"  # -2: words 0.09 s later (vocals.LAG)
 NAMES = Path(__file__).with_name("model_names.json")
 _names: dict = {}  # (path, mtime) -> fingerprint, for naming fingerprints
 

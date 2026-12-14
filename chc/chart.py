@@ -544,6 +544,45 @@ def write_mid(path: Path, bpm: float, offset: float, guitar=None, bass=None, dru
     return counts
 
 
+def _move_lead_notes(mid, t1: int, r: float) -> None:
+    """The lead-in (ticks before t1) is about to take the song's slower tempo (r = old length of the
+    lead-in / new), so what is written in it moves toward its end and keeps its time against the
+    music: on the grid when the grid is within a 24th of a beat, never two notes onto one tick."""
+    tpq = mid.ticks_per_beat
+
+    def exact(tick):
+        return t1 - (t1 - tick) * r
+
+    ons = set()
+    for tr in mid.tracks[1:]:
+        t = 0
+        for m in tr:
+            t += m.time
+            if t < t1 and m.type == "note_on" and m.velocity:
+                ons.add(t)
+    where, last = {}, -1
+    for t in sorted(ons):
+        e = exact(t)
+        g = min((round(e / step) * step for step in (GRID, tpq // 3)), key=lambda c: abs(c - e))
+        new = int(g if abs(g - e) <= tpq // 12 and last < g < t1 else round(e))
+        where[t] = last = max(new, last + 1)
+    for i, tr in enumerate(mid.tracks[1:], 1):
+        t, out, started = 0, [], {}
+        for m in tr:
+            t += m.time
+            note = m.type in ("note_on", "note_off")
+            at = where.get(t, int(round(exact(t)))) if t < t1 and (note or t) else t
+            if m.type == "note_on" and m.velocity:
+                started[m.note] = at
+            elif note and m.note in started:
+                at = max(at, started.pop(m.note) + 1)  # a note keeps some length
+            out.append((at, m))
+        last = 0
+        for k, (at, m) in enumerate(sorted(out, key=lambda e: e[0])):
+            tr[k] = m.copy(time=at - last)
+            last = at
+
+
 def add_intro(path: Path, lead: float = LEAD_IN, dry: bool = False) -> float:
     """Add silent bars to the start of a notes.mid whose first note comes less than `lead` seconds
     in, so players see the highway before they have to play. Returns the seconds added: the
@@ -552,7 +591,8 @@ def add_intro(path: Path, lead: float = LEAD_IN, dry: bool = False) -> float:
     It also evens out the lead-in: the beat or few before the first tracked beat, squeezed or
     stretched to fit between time 0 and that beat (a 200+ BPM blip at the start of a chart). Those
     beats get the song's own tempo instead, and the audio is delayed by the difference, so nothing
-    after them moves against the music."""
+    after them moves against the music. Notes inside a squeezed lead-in move with the music
+    (_move_lead_notes); a stretched one (audio would be cut) is only changed when it's empty."""
     mid = mido.MidiFile(str(path), clip=True)
     first = None
     for tr in mid.tracks:
@@ -584,7 +624,8 @@ def add_intro(path: Path, lead: float = LEAD_IN, dry: bool = False) -> float:
     fix = None
     if len(tempos) >= 2 and tempos[0][0] == 0:
         (_, m0), (t1, m1) = tempos[0], tempos[1]
-        if 0 < t1 <= 4 * tpq and t1 % tpq == 0 and first >= t1 and abs(m0.tempo / m1.tempo - 1) > 0.05:
+        squeezed = m0.tempo < m1.tempo  # faster than the song: it gets longer, nothing is cut
+        if 0 < t1 <= 4 * tpq and t1 % tpq == 0 and (first >= t1 or squeezed) and abs(m0.tempo / m1.tempo - 1) > 0.05:
             fix = (m0, m1.tempo, t1 / tpq * (m1.tempo - m0.tempo) / 1e6)
     delta = fix[2] if fix else 0.0  # how much longer the lead-in gets (can be shorter)
     us = fix[1] if fix else mido.bpm2tempo(float(np.clip(mido.tempo2bpm(tempo_at), *INTRO_BPM)))
@@ -596,6 +637,8 @@ def add_intro(path: Path, lead: float = LEAD_IN, dry: bool = False) -> float:
     if dry:
         return delta + bars * bar
     if fix:
+        if first < t1:
+            _move_lead_notes(mid, t1, fix[0].tempo / fix[1])
         fix[0].tempo = fix[1]
     if not bars:
         mid.save(path)

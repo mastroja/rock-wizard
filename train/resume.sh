@@ -1,5 +1,5 @@
 #!/bin/bash
-# Resume (or start) a v3 run: bash train/resume.sh a|b|...|j   (a = part 1 ... g = part 7, h = part 8 separation, i = part 8 training, j = part 9, k = part 10, l = part 11 data, m = part 11 training, n = part 12 drums)
+# Resume (or start) a v3 run: bash train/resume.sh a|b|...|j   (a = part 1 ... g = part 7, h = part 8 separation, i = part 8 training, j = part 9, k = part 10, l = part 11 data, m = part 11 training, n = part 12 drums, o = part 13 taps and rhythm, p = part 14 note-by-note writer)
 # Finished steps are skipped and a paused training run continues from its last snapshot.
 # Runs in the foreground; launch it detached (e.g. Start-Process) to keep it going.
 cd "$(dirname "$0")/.."
