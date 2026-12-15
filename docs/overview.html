@@ -135,7 +135,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   <div class="status">
     <span class="pill live"><i></i>Live at rockwizard.org</span>
     <span class="pill"><i></i>Blaze 3.2 · Quake 2.2 · Thunder 2.0 in the app</span>
-    <span class="pill"><i></i>959 human charts to learn from</span>
+    <span class="pill"><i></i>959 human charts to learn from, 2,468 more on the way</span>
     <span class="pill"><i></i>As of Dec 15, 2026</span>
   </div>
 </header>
@@ -306,9 +306,10 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
           <tr><td>v2 · Oct 25</td><td class="num">790</td><td class="num">734</td><td class="num">248</td></tr>
           <tr><td>v3 · Oct 24–Nov 17</td><td class="num">790</td><td class="num">734</td><td class="num">611</td></tr>
           <tr><td><b>v4 · now</b></td><td class="num"><b>959</b></td><td class="num"><b>749</b></td><td class="num"><b>697</b></td></tr>
+          <tr><td><b>v5 · + Chorus Encore</b> (being prepared)</td><td class="num"><b>3,427</b></td><td class="num">to count</td><td class="num">to count</td></tr>
         </tbody>
       </table>
-      <p class="faint" style="margin-top:12px">v3 added five-lane drum charts converted to four lanes. v4 adds 190 charts from the last month, including .chart files and 27,133 tapped guitar notes. Only human charts are used: the app's own charts are never training data.</p>
+      <p class="faint" style="margin-top:12px">v3 added five-lane drum charts converted to four lanes. v4 adds 190 charts from the last month, including .chart files and 27,133 tapped guitar notes. v5 adds 2,468 official game charts (mostly Harmonix and Neversoft, the same style as most of the library) from Chorus Encore that the library doesn't have, kept on another drive as training-only songs: they never appear in the game. Songs whose title matches a check or test song are left out, so scores stay comparable. Only human charts are used: the app's own charts are never training data.</p>
     </div>
     <div class="card">
       <h3 style="margin-bottom:12px">Tried, and not kept</h3>
@@ -341,16 +342,17 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 </section>
 
 <section>
-  <div class="sec-head"><h2>What's next</h2><p class="muted">Guitar frets are the biggest gap: Blaze gets 0.26–0.28 exact frets where two humans agree about 0.52. The plan goes after that from every side, best bet first. Training runs still go one at a time on the graphics card.</p></div>
+  <div class="sec-head"><h2>What's next</h2><p class="muted">Guitar frets are the biggest gap: Blaze gets 0.26–0.28 exact frets where two humans agree about 0.52. The plan goes after that from every side: better ears, far more charts, then everything retrained on them. Training runs still go one at a time on the graphics card.</p></div>
   <div class="road">
-    <div class="active"><div><b>Note-by-note writer, done properly (run 15)</b><span>Four copies of Blaze, each trained without a quarter of the songs, so the writer learns from what Blaze hears on songs it doesn't know, as in the app. Then the writer is trained again and scored. About 4 nights.</span></div><em>Training now</em></div>
-    <div><div><b>Better ears: a pre-trained music model</b><span>Blaze learned to hear guitar from about 950 songs. Free models trained on many thousands of hours of music (MERT is the best known) could give it far better hearing of pitch, which is what frets mostly follow. The biggest expected jump. Needs a download (about 1.3 GB, free for non-commercial use).</span></div><em>Next</em></div>
-    <div><div><b>A pitch transcriber as a helper</b><span>Spotify's Basic Pitch turns audio into played notes with pitches. Feeding those to Blaze and the writer could help frets go up and down with the melody. Small, quick to try, and a download.</span></div><em>Next</em></div>
-    <div><div><b>More human charts</b><span>More training data usually helps the most, for every instrument. Doubling the 959 charts would lift guitar, bass and drums together.</span></div><em>When there are charts to add</em></div>
-    <div><div><b>One model from audio to the whole chart</b><span>A rebuild that writes the chart straight from the audio, timing and frets together. The biggest possible upside, but it needs the most data, so it comes after better ears and more charts.</span></div><em>Later</em></div>
+    <div class="active"><div><b>Better ears: a pre-trained music model (run 16)</b><span>MERT, a free model trained on a huge amount of music, now listens to every guitar track (all 1,813 heard this morning) and Blaze trains again with what it hears next to its own input. Expected: a small real gain in frets (about 0.50–0.52 on the check songs, from 0.495), timing about the same. Results this evening.</span></div><em>Training now</em></div>
+    <div class="active"><div><b>More human charts (run 17)</b><span>2,468 official game charts from Chorus Encore are downloading, about 30 GB. Tonight their own guitar, bass and drum tracks become training files, then each full mix is separated the way the app hears songs: about 28 hours on the graphics card, paused whenever it's needed for gaming. Takes training from 860 songs to about 3,300, likely the biggest gain of all.</span></div><em>Downloading, then tonight</em></div>
+    <div><div><b>Retrain every part on the bigger set</b><span>Blaze (with the better ears if they win), Quake and Thunder on about 3.5× the songs, with longer runs (about 14–18 hours each). Songs whose charts don't line up with their audio are found and dropped after the first run.</span></div><em>After run 17</em></div>
+    <div><div><b>Note-by-note writer, done properly (run 15)</b><span>Four copies of Blaze, each trained without a quarter of the songs, so the writer learns from what Blaze hears on songs it doesn't know. Paused after starting, to be redone on top of the best Blaze and the bigger set.</span></div><em>Paused, comes back after</em></div>
+    <div><div><b>A pitch transcriber as a helper</b><span>Spotify's Basic Pitch turns audio into played notes with pitches. Feeding those to Blaze and the writer could help frets follow the melody. A quick side test.</span></div><em>Next free slot</em></div>
+    <div><div><b>One model from audio to the whole chart</b><span>A rebuild that writes the chart straight from the audio, timing and frets together. The biggest possible upside, but it needs the most data: with about 3,400 charts it becomes worth trying.</span></div><em>Later</em></div>
     <div><div><b>Learn from your fixes and section notes</b><span>Moments you fixed or checked, and sections you described and kept, become training data once there are a few hundred.</span></div><em>As fixes add up</em></div>
     <div><div><b>Full-band play test</b><span>Play drums and vocals on RockWizard charts, rate them, and fix drum notes with tap-to-fix.</span></div><em>When the gear arrives</em></div>
-    <div><div><b>Keys</b><span>A keyboard part for songs with piano or synth, if there's something to play it on. 52 human charts to start from, and run 12 already made the stereo stems it needs.</span></div><em>Planned</em></div>
+    <div><div><b>Keys</b><span>A keyboard part for songs with piano or synth. 52 human charts in the library, and many of the new Rock Band charts have keys too.</span></div><em>Planned</em></div>
   </div>
   <div class="twocol">
     <div class="card">
@@ -369,7 +371,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   </div>
 </section>
 
-<footer>Model numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026; vocals from train.eval_vocals as of Dec 14; runs 13 and 14 and the plans as of Dec 15. Test songs never take part in training or tuning.</footer>
+<footer>Model numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026; vocals from train.eval_vocals as of Dec 14; runs 13 and 14, runs 16 and 17 and the plans as of Dec 15. Test songs never take part in training or tuning.</footer>
 </div>
 </body>
 </html>

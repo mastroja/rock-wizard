@@ -36,11 +36,11 @@ def jobs(layout, split=None):
         sid = data.song_id(s)
         clean = layout.clean(i, s, KIND)
         if "guitar" in s["stems"] and clean.exists():
-            out.append((s, "clean", list(s["stems"]["guitar"]), clean, DIR / f"{sid}_clean.npy"))
-        sw = data.V3 / "stems" / sid / "sw_guitar.flac"
-        spec = data.V3 / "feats" / f"{sid}_sw_{KIND}.npy"
+            out.append((s, "clean", list(s["stems"]["guitar"]), clean, data.ext_path(s, "clean", "mert")))
+        sw = data.root(s) / "stems" / sid / "sw_guitar.flac"
+        spec = data.root(s) / "feats" / f"{sid}_sw_{KIND}.npy"
         if sw.exists() and spec.exists():
-            out.append((s, "sw", [str(sw)], spec, DIR / f"{sid}_sw.npy"))
+            out.append((s, "sw", [str(sw)], spec, data.ext_path(s, "sw", "mert")))
     return out
 
 

@@ -61,7 +61,7 @@ def main():
         if data.paused():
             print("paused", flush=True)
             sys.exit(3)
-        out = data.V3 / "stems" / data.song_id(s)
+        out = data.root(s) / "stems" / data.song_id(s)
         if all((out / f"{f}.flac").exists() for f, _, _ in KEEP.values()):
             continue
         try:

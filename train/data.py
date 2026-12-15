@@ -51,6 +51,19 @@ def song_id(song: dict) -> str:
 
 
 V3 = Path("data/v3")
+
+
+def root(song: dict) -> Path:
+    """Where a song's stems/ and feats/ live: data/v3, or the song's own "v3" folder (Encore songs
+    keep theirs on another drive: train.encore)."""
+    return Path(song["v3"]) if song.get("v3") else V3
+
+
+def index_path_default() -> Path:
+    """The v3 song list. RW_V3_INDEX points the data-preparation steps at another list (such as the
+    library plus Encore songs) without changing data/v3/index.json."""
+    import os
+    return Path(os.environ.get("RW_V3_INDEX") or V3 / "index.json")
 PAUSE = V3 / "PAUSE"  # while this file exists, long runs stop at the next safe point
 
 
@@ -61,6 +74,7 @@ def paused() -> bool:
 def save_npy(path: Path, arr) -> None:
     """np.save under a temporary name, then rename, so an interrupted save never leaves a
     truncated file that would later be taken as finished."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.stem + ".part.npy")
     np.save(tmp, arr)
     tmp.replace(path)
@@ -81,23 +95,23 @@ class Layout:
         self.version, self.dm_src, self.index_path = version, dm_src, index_path
 
     def index(self):
-        return load_index(self.index_path or (V3 / "index.json" if self.version == "v3" else "data/index.json"))
+        return load_index(self.index_path or (index_path_default() if self.version == "v3" else "data/index.json"))
 
     def clean(self, i, song, kind) -> Path:
         if self.version == "v2":
             return feat_path(i, kind)
-        return V3 / "feats" / f"{song_id(song)}_clean_{kind}.npy"
+        return root(song) / "feats" / f"{song_id(song)}_clean_{kind}.npy"
 
     def dm(self, i, song, kind) -> Path:
         if self.version == "v2":
             return dm_path(i, kind)
-        return V3 / "feats" / f"{song_id(song)}_{self.dm_src}_{kind}.npy"
+        return root(song) / "feats" / f"{song_id(song)}_{self.dm_src}_{kind}.npy"
 
 
 def ext_path(song: dict, src: str, ext: str) -> Path:
     """Extra per-frame inputs for a song's stem (ext 'mert': train.mert_feats), src 'clean' or a
     separated-stem source ('sw')."""
-    return V3 / ext / f"{song_id(song)}_{src}.npy"
+    return root(song) / ext / f"{song_id(song)}_{src}.npy"
 
 
 def load_feats(layout, i, song, kind, ext=None, src=None) -> np.ndarray:

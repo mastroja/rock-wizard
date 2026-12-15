@@ -51,7 +51,7 @@ def main():
     sep.load_model(model_filename=MODEL)
     order = [s for s in data.Layout("v3").index() if "mix" in s["stems"] and (only is None or data.song_id(s) in only)]
     np.random.default_rng(0).shuffle(order)  # any prefix is a fair sample of the library
-    left = sum(1 for s in order if not all((data.V3 / "stems" / data.song_id(s) / f"sw_{k}.flac").exists() for k in STEMS))
+    left = sum(1 for s in order if not all((data.root(s) / "stems" / data.song_id(s) / f"sw_{k}.flac").exists() for k in STEMS))
     print(f"{left} of {len(order)} songs to separate on {sep.torch_device}", flush=True)
     t0, done, failed_in_a_row = time.time(), 0, 0
     for n, s in enumerate(order):
@@ -61,7 +61,7 @@ def main():
             print("paused", flush=True)
             sys.exit(3)
         sid = data.song_id(s)
-        out = data.V3 / "stems" / sid
+        out = data.root(s) / "stems" / sid
         if all((out / f"sw_{k}.flac").exists() for k in STEMS):
             continue
         try:

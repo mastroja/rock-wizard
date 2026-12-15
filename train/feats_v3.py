@@ -24,7 +24,7 @@ DM = {"ft_other": ("ft", "guitar", features.SR), "ft_bass": ("ft", "bass", featu
 
 def jobs_for(song, kinds):
     sid = data.song_id(song)
-    out = data.V3 / "feats"
+    out = data.root(song) / "feats"
     for kind in kinds:
         inst = cnn.instrument(kind)
         if inst not in song["notes"]:
@@ -32,7 +32,7 @@ def jobs_for(song, kinds):
         if kind in features.STACKS:
             # stereo guitar: needs separate_hq's stems; the keys channel is the Demucs piano
             # stem for both the song's own guitar ('clean') and the Demucs 'other' stem ('ft')
-            stems = data.V3 / "stems" / sid
+            stems = data.root(song) / "stems" / sid
             keys = stems / "s6_piano_st.flac"
             if not keys.exists():
                 continue
@@ -44,7 +44,7 @@ def jobs_for(song, kinds):
         if inst in song["stems"]:
             yield song["stems"][inst], out / f"{sid}_clean_{kind}.npy", kind
         for stem, (src, i2, sr) in DM.items():
-            p = data.V3 / "stems" / sid / f"{stem}.flac"
+            p = data.root(song) / "stems" / sid / f"{stem}.flac"
             if i2 == inst and sr == features.rate(kind) and p.exists():
                 yield [str(p)], out / f"{sid}_{src}_{kind}.npy", kind
 
@@ -61,7 +61,7 @@ def main():
     (data.V3 / "feats").mkdir(parents=True, exist_ok=True)
     index = data.Layout("v3").index()
     if "dm-only" in sys.argv:  # quick tests: just the songs separate_v3 has done
-        index = [s for s in index if (data.V3 / "stems" / data.song_id(s)).exists()]
+        index = [s for s in index if (data.root(s) / "stems" / data.song_id(s)).exists()]
     # one decode per audio file, all its feature kinds at once
     todo = {}
     for s in index:
