@@ -3186,6 +3186,10 @@ const HW_AHEAD = 2.3;  // seconds of notes on screen
 let hw = null;
 const fixCount = (st) => Object.values(st.fix).reduce((n, m) => n + m.size, 0);
 const fixSplit = (st) => { let f = 0, c = 0; Object.values(st.fix).forEach((m) => m.forEach((v) => { if (v.op === "ok") c++; else f++; })); return [f, c]; };
+const SEC_NUDGES = [["busy", "Fewer notes"], ["between", "Fewer notes between chords"], ["sparse", "More notes"],
+  ["chords_big", "Smaller chords"], ["chords_small", "Bigger chords"], ["holds_long", "Shorter holds"],
+  ["holds_short", "Longer holds"], ["frets_jumpy", "Frets follow the melody"]];
+const SEC_DRUMS = new Set(["busy", "sparse"]);
 const SPOT_Q = { note: "Does this note belong here?", frets: "Are these the right frets?", missing: "Is a note missing here?" };
 function closeHighway(force = false) {
   if (!hw) return;
@@ -3194,6 +3198,8 @@ function closeHighway(force = false) {
   cancelAnimationFrame(hw.raf);
   if (hw.audio) { hw.audio.pause(); hw.audio.removeAttribute("src"); hw.audio.load(); }
   document.removeEventListener("keydown", hw.onKey);
+  window.removeEventListener("pointermove", hw.onMove);
+  window.removeEventListener("pointerup", hw.onUp);
   hw.el.remove();
   hw = null;
 }
@@ -3211,7 +3217,7 @@ async function openHighway(s, show) {
   // fix: per part, the fixes not saved yet (key -> edit); sel: the chord picked to fix; undo: earlier states
   // check: {i} while stepping through check spots (chc.spots); seen: per part, the spots dealt with
   const st = hw = { el, audio: null, raf: 0, playing: false, at: 0, t0: 0, part: "", notes: [], fix: {}, sel: null, undo: [], geo: null,
-    spots: null, check: null, seen: {}, finding: false, stopAt: null };
+    spots: null, check: null, seen: {}, finding: false, stopAt: null, sec: null, drag: null };
   const msg = $(".hw-msg", el), cv = $("canvas", el), ctx = cv.getContext("2d"), bar = $("#hwfix", el);
   $("#hwx", el).onclick = () => closeHighway();
   let data;
@@ -3272,12 +3278,12 @@ async function openHighway(s, show) {
     : [["Green", FRET_COLORS[0]], ["Red", FRET_COLORS[1]], ["Yellow", FRET_COLORS[2]], ["Blue", FRET_COLORS[3]], ["Orange", FRET_COLORS[4]]]);
   const selNote = () => (st.sel ? st.notes.find((n) => n[4] === st.sel) : null);
   const snapshot = () => { st.undo.push({ part: st.part, notes: st.notes.map((n) => n.slice()), fix: new Map([...st.fix[st.part]].map(([k, v]) => [k, { ...v }])), sel: st.sel }); if (st.undo.length > 200) st.undo.shift(); };
-  const record = (n, mask) => {  // what the file note n becomes (mask 0: it goes)
+  const record = (n, mask, why) => {  // what the file note n becomes (mask 0: it goes); why: what asked for it
     const m = st.fix[st.part], sp = spotNow();
-    const tag = (e) => (sp && Math.abs(n[0] - sp.t) < 0.3 ? { ...e, spot: sp.kind } : e);
+    const tag = (e) => (why ? { ...e, spot: why } : sp && Math.abs(n[0] - sp.t) < 0.3 ? { ...e, spot: sp.kind } : e);
     for (const [k, v] of m) if (v.op === "ok" && (v.tick === n[3] || (v.time !== undefined && Math.abs(v.time - n[0]) < 0.09))) m.delete(k);
     if (n[4][0] === "a") {
-      if (mask) m.set(n[4], tag({ op: "add", time: n[0], mask })); else m.delete(n[4]);
+      if (mask) m.set(n[4], tag({ op: "add", time: n[0], mask, ...(n[2] > 0 ? { hold: n[2] } : {}), ...(n[6] ? { toms: n[6] } : {}) })); else m.delete(n[4]);
     } else if (mask === n[5]) m.delete(n[4]);  // back to how the chart has it
     else m.set(n[4], tag(mask ? { op: "set", tick: n[3], mask } : { op: "delete", tick: n[3] }));
   };
@@ -3302,6 +3308,74 @@ async function openHighway(s, show) {
     data.parts[u.part].splice(0, data.parts[u.part].length, ...u.notes);
     st.fix[u.part] = u.fix; st.sel = u.sel; fixBar();
   };
+  // ---- section feedback (chc.sections): say what's off in a stretch; it comes back as unsaved fixes ----
+  const secOpen = () => {
+    if (st.playing) pause();
+    const t = now(), named = (data.redo && data.redo.sections) || [];
+    const hold = named.find((x) => x.from <= t + 0.5 && t + 0.5 < x.to);
+    st.sec = { from: hold ? hold.from : Math.max(0, t), to: hold ? hold.to : Math.min(len, t + 12), text: "", picked: new Set(),
+      step: 1, nudges: [], applied: false, said: "", where: hold ? hold.name : "" };
+    st.sel = null; st.check = null; fixBar();
+  };
+  const secApply = (r) => {  // the proposal in place of the old notes, as one undo step
+    const sec = st.sec;
+    if (sec.applied) { undo(); sec.applied = false; }
+    const ch = r.change; if (!ch) return;
+    snapshot();
+    ch.remove.forEach((tick) => {
+      const n = st.notes.find((x) => x[3] === tick && x[4][0] === "t"); if (!n) return;
+      if (n[5] === undefined) n[5] = n[1];
+      record(n, 0, "section"); st.notes.splice(st.notes.indexOf(n), 1);
+    });
+    ch.add.forEach(([t, mask, hold, toms]) => {
+      const n = [t, mask, hold || 0, null, "a" + (++added)]; if (toms) n[6] = toms;
+      let i = 0; while (i < st.notes.length && st.notes[i][0] < t) i++;
+      st.notes.splice(i, 0, n); record(n, mask, "section");
+    });
+    sec.applied = true; st.sel = null;
+  };
+  const secTry = async (step) => {
+    const sec = st.sec; if (!sec) return;
+    const text = ($("#sectext", bar) || { value: sec.text }).value; sec.text = text;
+    sec.busy = true; fixBar();
+    let r;
+    try { r = await post("/api/chart/section", { folder: s.folder, part: st.part, from: sec.from, to: sec.to, text, nudges: [...sec.picked], step: step || undefined }); }
+    catch (e) { sec.busy = false; toast(e.message); fixBar(); return; }
+    if (st.sec !== sec) return;
+    sec.busy = false; sec.from = r.from; sec.to = r.to; sec.step = r.step; sec.nudges = r.nudges || [];
+    if (r.where) sec.where = r.where;
+    sec.listen = !!r.listen;
+    if (r.listen) { sec.said = "RockWizard needs to listen to this song again first (a minute or two). Then try again."; fixBar(); return; }
+    if (!r.change) { if (sec.applied) { undo(); sec.applied = false; } sec.said = r.message || ""; fixBar(); return; }
+    secApply(r);
+    const ch = r.change, moved = ch.before === ch.after ? `${ch.remove.length} note${ch.remove.length === 1 ? "" : "s"} changed` : `${ch.before} → ${ch.after} notes`;
+    sec.said = `${r.labels.join(" + ")}${r.step > 1 ? ` (×${r.step})` : ""}: ${moved}.` + (ch.remove.length || ch.add.length ? " Play to hear it." : " Nothing needed changing there; try More.") + (r.later ? " " + r.later : "");
+    goTo(sec.from - 1); fixBar();
+  };
+  const secClose = (keep) => {
+    if (!keep && st.sec && st.sec.applied) undo();
+    st.sec = null; fixBar();
+  };
+  // ---- drag a note to another lane (or time) ----
+  const moveNote = (n, mask, t) => {
+    snapshot();
+    if (n[5] === undefined && n[4][0] === "t") n[5] = n[1];
+    if (Math.abs(t - n[0]) < 0.03) { record(n, mask); n[1] = mask; st.sel = n[4]; }
+    else {
+      record(n, 0); st.notes.splice(st.notes.indexOf(n), 1);
+      const m = [Math.round(t * 1000) / 1000, mask, n[2], null, "a" + (++added)];
+      let i = 0; while (i < st.notes.length && st.notes[i][0] < m[0]) i++;
+      st.notes.splice(i, 0, m); record(m, mask); st.sel = m[4];
+    }
+    fixBar();
+  };
+  const shifted = (mask, by) => {  // a chord moved `by` lanes over, or null when it would fall off the board
+    if (drumsNow()) { const pads = mask & 30, out = by > 0 ? pads << by : pads >> -by; return (out & ~30) || bitsOf(out) !== bitsOf(pads) ? null : out | (mask & 1); }
+    if (mask & 32) return null;  // an open note has no lane to move to
+    const out = by > 0 ? mask << by : mask >> -by;
+    return out & ~31 || bitsOf(out) !== bitsOf(mask) ? null : out;
+  };
+  const bitsOf = (m) => { let k = 0; while (m) { k += m & 1; m >>= 1; } return k; };
   const step = (dir) => {  // the next or previous chord, brought to just above the strike line
     const base = selNote() ? selNote()[0] : now() + 0.5;
     const list = dir > 0 ? st.notes.filter((n) => n[0] > base + 0.001) : st.notes.filter((n) => n[0] < base - 0.001);
@@ -3391,11 +3465,47 @@ async function openHighway(s, show) {
       : list.length ? `<button class="btn small" id="spgo">Check spots (${left > 0 ? left : list.length})</button>` : "";
     const fixWord = (k) => (k === 1 ? "fix" : "fixes"), checkWord = (k) => (k === 1 ? "check" : "checks");
     const saveLabel = nf && nc ? `Save ${nf} ${fixWord(nf)}, ${nc} ${checkWord(nc)}` : nf ? `Save ${nf} ${fixWord(nf)}` : `Save ${nc} ${checkWord(nc)}`;
+    const sec = st.sec;
+    if (sec) {
+      const named = (data.redo && data.redo.sections) || [];
+      const offer = SEC_NUDGES.filter(([k]) => !drumsNow() || SEC_DRUMS.has(k));
+      bar.innerHTML = `<div class="hw-sec">
+        <div class="row wrap" style="gap:8px"><b>What's off in this section?</b><span class="faint">${esc(sec.where ? sec.where + " · " : "")}${mmss(sec.from)}–${mmss(sec.to)} · ${esc(st.part)}</span><span class="grow"></span>
+          <button class="btn small" id="secA" title="Start the section where the highway is now">Start here</button>
+          <button class="btn small" id="secB" title="End the section where the highway is now">End here</button>
+          ${named.length ? `<select id="secname" aria-label="A named section"><option value="">Pick a section…</option>${named.map((x, i) => `<option value="${i}">${esc(x.name)} (${mmss(x.from)})</option>`).join("")}</select>` : ""}</div>
+        <textarea id="sectext" rows="2" maxlength="600" placeholder="Say it in your own words, e.g. the chorus at 1:40 is way too busy, too many notes between the chords">${esc(sec.text)}</textarea>
+        <div class="row wrap" style="gap:6px">${offer.map(([k, label]) => `<button class="chipbtn${sec.picked.has(k) ? " on" : ""}" data-nudge="${k}">${label}</button>`).join("")}</div>
+        ${sec.said ? `<div class="sec-said">${esc(sec.said)}</div>` : ""}
+        <div class="row wrap" style="gap:8px"><span class="grow"></span>
+          ${sec.listen ? `<button class="btn small" id="spfind2">Listen again</button>` : ""}
+          ${sec.applied ? `<button class="btn small" id="secless"${sec.step > 1 ? "" : " disabled"}>Less</button><button class="btn small" id="secmore"${sec.step < 4 ? "" : " disabled"}>More</button>` : ""}
+          <button class="btn small" id="secx">${sec.applied ? "Undo it" : "Cancel"}</button>
+          ${sec.applied ? `<button class="btn small" id="secdone">Done</button>` : ""}
+          <button class="btn small primary" id="secgo2"${sec.busy ? " disabled" : ""}>${sec.busy ? "Working…" : sec.applied ? "Try again" : "Try it"}</button></div></div>
+        <div class="row" style="gap:8px;margin-left:auto">${count ? `<button class="btn small primary" id="fxsave">${saveLabel}</button>` : ""}</div>`;
+      const keepText = () => { const tx = $("#sectext", bar); if (tx) sec.text = tx.value; };
+      $$("[data-nudge]", bar).forEach((b) => b.onclick = () => { keepText(); const k = b.dataset.nudge; sec.picked.has(k) ? sec.picked.delete(k) : sec.picked.add(k); fixBar(); });
+      const on2 = (id, f) => { const b = $(id, bar); if (b) b.onclick = f; };
+      on2("#secA", () => { keepText(); sec.from = now(); if (sec.to <= sec.from) sec.to = Math.min(len, sec.from + 12); sec.where = ""; fixBar(); });
+      on2("#secB", () => { keepText(); sec.to = now(); if (sec.to <= sec.from) sec.from = Math.max(0, sec.to - 12); sec.where = ""; fixBar(); });
+      const pick = $("#secname", bar);
+      if (pick) pick.onchange = () => { keepText(); const x = named[Number(pick.value)]; if (x) { sec.from = x.from; sec.to = x.to; sec.where = x.name; goTo(x.from - 1); } fixBar(); };
+      on2("#secgo2", () => secTry());
+      on2("#secmore", () => secTry(sec.step + 1));
+      on2("#secless", () => secTry(sec.step - 1));
+      on2("#secx", () => secClose(false));
+      on2("#secdone", () => secClose(true));
+      on2("#spfind2", () => { sec.listen = false; sec.said = "Listening again. It's in the queue; try again when it's done."; findSpots(); });
+      on2("#fxsave", save);
+      return;
+    }
+    const secBtn = !st.check && !st.playing && data.redo ? `<button class="btn small" id="secgo" title="Say what's off in a stretch of the song, and it's charted again that way">Describe a section</button>` : "";
     bar.innerHTML = `${banner}` + (st.playing && !count && !st.check ? `<span class="faint">Pause to fix notes.</span>`
       : `${n && !st.playing ? `<div class="row wrap" style="gap:6px">${keys.map(([name, c], i) => `<button class="lanebtn${n[1] & (1 << bit(i)) ? " on" : ""}" data-lane="${i}" style="--c:${c}" title="${name} (${i + 1})">${name}</button>`).join("")}
           <button class="btn small" id="fxdel" title="Delete">Delete</button></div>`
-        : `<span class="faint">${st.playing ? "" : st.check ? (sp && sp.kind === "missing" ? "Tap a lane at the yellow line to add the missing note." : "") : "Tap a note to fix it, or an empty spot on a lane to add one. ← → step through notes."}</span>`}
-      <div class="row" style="gap:8px;margin-left:auto">${entry}${st.undo.length ? `<button class="btn small" id="fxundo">Undo</button>` : ""}
+        : `<span class="faint">${st.playing ? "" : st.check ? (sp && sp.kind === "missing" ? "Tap a lane at the yellow line to add the missing note." : "") : "Tap a note to fix it, drag it to move it, or tap an empty spot on a lane to add one. ← → step through notes."}</span>`}
+      <div class="row" style="gap:8px;margin-left:auto">${secBtn}${entry}${st.undo.length ? `<button class="btn small" id="fxundo">Undo</button>` : ""}
         ${count ? `<button class="btn small primary" id="fxsave">${saveLabel}</button>` : ""}</div>`);
     $$("[data-lane]", bar).forEach((b) => b.onclick = () => { const x = selNote(); if (x) setMask(x, x[1] ^ (1 << Number(b.dataset.lane))); });
     const on = (id, f) => { const b = $(id, bar); if (b) b.onclick = f; };
@@ -3409,19 +3519,41 @@ async function openHighway(s, show) {
     on("#spback", () => goSpot(st.check.i - 1));
     on("#sphear", hearSpot);
     on("#spstop", () => { st.check = null; st.sel = null; fixBar(); });
+    on("#secgo", secOpen);
   }
   setPart(parts[0]);
   if (data.spots_job) { st.finding = true; fixBar(); pollSpots(); }
-  cv.addEventListener("pointerdown", (e) => {
-    if (!data.fixable || st.playing || !st.geo) return;
+  const boardAt = (e) => {  // where on the board a pointer is: {x, y, t, pos (0..1 across), lane}, or null off it
     const g = st.geo, r = cv.getBoundingClientRect(), shrink = r.width ? cv.clientWidth / r.width : 1;
     const x = (e.clientX - r.left) * shrink, y = (e.clientY - r.top) * shrink;
-    if (y < g.topY || y > g.strikeY + g.laneW * 0.3) return;
+    if (y < g.topY || y > g.strikeY + g.laneW * 0.3) return null;
     const k = g.far + (Math.min(y, g.strikeY) - g.topY) * (1 - g.far) / (g.strikeY - g.topY);
     const dt = (1 / k - 1) * HW_AHEAD / (1 / g.far - 1), t = now() + dt;
-    const pos = ((x - g.cx) / (g.half * k) + 1) / 2;  // 0..1 across the board here
+    const pos = ((x - g.cx) / (g.half * k) + 1) / 2;
+    return { x, y, t, pos, lane: Math.max(0, Math.min(g.lanes - 1, Math.floor(pos * g.lanes))) };
+  };
+  st.onMove = (e) => {
+    const d = st.drag; if (!d || hw !== st) return;
+    const b = boardAt(e); if (!b) return;
+    if (!d.moving && Math.hypot(b.x - d.x, b.y - d.y) < 8) return;
+    d.moving = true; d.lane = b.lane; d.t = b.t;
+  };
+  st.onUp = () => {
+    const d = st.drag; if (!d || hw !== st) return;
+    st.drag = null;
+    if (!d.moving) return;
+    const mask = shifted(d.n[1], d.lane - d.lane0);
+    if (mask === null) { toast("That would move it off the board"); return; }
+    if (mask !== d.n[1] || Math.abs(d.t - d.t0) >= 0.03) moveNote(d.n, mask, d.n[0] + (d.t - d.t0));
+  };
+  window.addEventListener("pointermove", st.onMove);
+  window.addEventListener("pointerup", st.onUp);
+  cv.addEventListener("pointerdown", (e) => {
+    if (!data.fixable || st.playing || !st.geo || st.sec) return;
+    const g = st.geo, b = boardAt(e);
+    if (!b) return;
+    const { y, t, pos, lane } = b;
     if (pos < 0 || pos > 1) { st.sel = null; fixBar(); return; }
-    const lane = Math.min(g.lanes - 1, Math.floor(pos * g.lanes));
     // the chord whose gems are nearest the tap, within about a gem's height
     let best = null;
     for (const n of st.notes) {
@@ -3430,7 +3562,7 @@ async function openHighway(s, show) {
       const dn = Math.max(0, n[0] - now()), d = Math.abs(g.Y(dn) - y);
       if (d < Math.max(16, g.laneW * 0.3 * g.sc(dn)) && (!best || d < best[1])) best = [n, d];
     }
-    if (best) st.sel = best[0][4];
+    if (best) { st.sel = best[0][4]; st.drag = { n: best[0], x: b.x, y: b.y, t0: t, t, lane0: lane, lane, moving: false }; e.preventDefault(); }
     else addAt(t, drumsNow() ? lane + 1 : lane);
     fixBar();
   });
@@ -3489,6 +3621,15 @@ async function openHighway(s, show) {
         ctx.strokeStyle = "rgba(250, 204, 21, .8)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(edge(-1, d), Y(d)); ctx.lineTo(edge(1, d), Y(d)); ctx.stroke();
       }
     }
+    if (st.sec) {  // the section being described
+      const a = Math.max(st.sec.from - t, 0), b = Math.min(st.sec.to - t, HW_AHEAD);
+      if (b > a) {
+        ctx.beginPath(); ctx.moveTo(edge(-1, a), Y(a)); ctx.lineTo(edge(1, a), Y(a)); ctx.lineTo(edge(1, b), Y(b)); ctx.lineTo(edge(-1, b), Y(b)); ctx.closePath();
+        ctx.fillStyle = "rgba(168, 85, 247, .12)"; ctx.fill();
+        ctx.strokeStyle = "rgba(168, 85, 247, .7)"; ctx.lineWidth = 2;
+        [[st.sec.from, a], [st.sec.to, b]].forEach(([at, d]) => { if (at - t >= 0 && at - t <= HW_AHEAD) { ctx.beginPath(); ctx.moveTo(edge(-1, d), Y(d)); ctx.lineTo(edge(1, d), Y(d)); ctx.stroke(); } });
+      }
+    }
     st.geo = { strikeY, topY, far, half, cx, lanes, laneW, sc, Y };
     const editing = data.fixable && !st.playing;
     const shown = [];
@@ -3533,6 +3674,15 @@ async function openHighway(s, show) {
         ctx.setLineDash([]); ctx.globalAlpha = 1;
       }
       ctx.globalAlpha = 1;
+    }
+    if (st.drag && st.drag.moving) {  // where a dragged note would land
+      const d = st.drag, mask = shifted(d.n[1], d.lane - d.lane0), dd = Math.max(0, d.n[0] + (d.t - d.t0) - t);
+      if (mask !== null && dd <= HW_AHEAD) {
+        const k = sc(dd), y = Y(dd);
+        ctx.setLineDash([4, 4]); ctx.lineWidth = 2; ctx.strokeStyle = "#fff";
+        bits(mask).forEach((l) => { const rx = laneW * 0.4 * k; ctx.beginPath(); ctx.ellipse(X(l, dd), y, rx, rx * 0.55, 0, 0, 7); ctx.stroke(); });
+        ctx.setLineDash([]);
+      }
     }
     for (let l = 0; l < lanes; l++) {  // the targets on the strike line
       const x = X(l, 0), rx = laneW * 0.4, ry = rx * 0.55;

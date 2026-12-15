@@ -14,7 +14,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-from . import audio, chart, feedback, library, ml, phrases, pipeline, rating, spots, structure, tidy, vocals
+from . import audio, chart, feedback, library, ml, phrases, pipeline, rating, sections, spots, structure, tidy, vocals
 
 STEPS = ["Reading your chart", "Splitting it into instruments", "Writing the parts", "Saving the song"]
 TPQ = chart.TPQ
@@ -802,6 +802,7 @@ def run(folder: Path, plan: dict, on_step=lambda i: None, on_progress=lambda f: 
             fields["chc_skip"] = " ".join(i for i in ini["chc_skip"].split() if TRACK.get(i) not in tracks)
         tidy.write_ini(folder, fields)
         (folder / spots.FILE).unlink(missing_ok=True)  # check spots were about the old chart
+        (folder / sections.FILE).unlink(missing_ok=True)  # and so was what the models heard
         on_progress(1.0)
         return saved
     finally:

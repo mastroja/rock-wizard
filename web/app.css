@@ -817,3 +817,14 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
   main input.grow, main .searchbox { max-width: 760px; }
   main .drop.mini { max-width: 760px; }
 }
+
+/* section feedback in the note highway (chc.sections) */
+.hw-sec { flex-basis: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(168, 85, 247, .08); border: 1px solid rgba(168, 85, 247, .4); }
+.hw-sec textarea { width: 100%; resize: vertical; font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.hw-sec select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.chipbtn { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+.chipbtn.on { background: rgba(168, 85, 247, .35); border-color: rgba(168, 85, 247, .9); }
+.sec-said { font-size: 13px; color: var(--muted, #b9b9d0); }
+.hw-fix { max-height: 46vh; overflow-y: auto; }

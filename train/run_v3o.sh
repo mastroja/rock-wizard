@@ -18,7 +18,7 @@ step compare_guitar_taphead "$PY -m train.compare guitar models/guitar.pt models
 grep -v Warning data/v3/compare_guitar_taphead.log >> $LOG
 step rhythm_index "$PY -m train.rhythm index" data/v3/score_rhythm.log
 for k in 0 1 2 3 4; do
-  step train_rhythm_$k "$PY -m train.train guitar_hr --data v3 --dm-src sw --index data/v3/rhythm_fold$k.json --steps 1500 --hidden 256 --dm-frac 1.0 --rel --size --layers 4 --wide 2 --win 3072 --batch 6 --pitch-aug 2 --lr 1e-4 --init models/guitar.pt --out models/v3/rhythm_fold$k.pt" \
+  step train_rhythm_$k "$PY -m train.train guitar_hr --data v3 --dm-src sw --index data/v3/rhythm_fold$k.json --steps 1500 --hidden 256 --dm-frac 1.0 --rel --size --layers 4 --wide 2 --win 3072 --batch 6 --pitch-aug 2 --lr 1e-4 --init models/v3/guitar_sw.pt --out models/v3/rhythm_fold$k.pt" \
        data/v3/train_rhythm.log
 done
 step score_rhythm "$PY -m train.rhythm score" data/v3/score_rhythm.log

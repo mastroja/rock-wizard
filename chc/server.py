@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, feedback, fixes, shelf, spots, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, feedback, fixes, sections, shelf, spots, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -2548,6 +2548,8 @@ def chart_notes(folder: str, request: Request):
     out = notes | {"artist": a, "title": t, "fixable": fixable}
     if fixable:  # check spots (chc.spots), and whether they're being found right now
         out["spots"] = spots.load(f)
+        heard = sections.heard(f)  # parts a section can be charted again for, and the named sections
+        out["redo"] = {"parts": sorted(heard), "sections": sections.named_sections(f, next(iter(notes["parts"]), "guitar"))}
         job = next((j for j in jobs.values() if j.kind == "spots" and j.args.get("folder") == str(f)
                     and j.status in ("queued", "running")), None)
         out["spots_job"] = public(job) if job else None
@@ -2587,6 +2589,52 @@ async def chart_fix(req: Request):
         social.log("fixed", who(req), f"fixed {r['fixes']} note{'' if r['fixes'] == 1 else 's'} in {tidy.read_ini(f).get('name') or f.name}",
                    folder=str(f))
     return r | preview.notes(f)
+
+
+@app.post("/api/chart/section")
+async def chart_section(req: Request):
+    """Chart one stretch of a part again the way someone asked (chc.sections), as a proposal the
+    highway shows as unsaved fixes: {folder, part, from, to, text, nudges?, step?}. The words are
+    read for a place and what's wrong; picked nudges add to what they say. Nothing is saved here."""
+    require_owner(req)
+    b = await req.json()
+    f = our_song(b.get("folder", ""))
+    part = str(b.get("part", ""))
+    if part not in ("guitar", "bass", "drums"):
+        raise HTTPException(400, "Pick guitar, bass or drums")
+    text = str(b.get("text", ""))[:600]
+    named = sections.named_sections(f, part)
+    said = sections.understand(text, named)
+    picked = [n for n in (b.get("nudges") or []) if n in sections.NUDGES]
+    nudges = [n for n in dict.fromkeys(picked + said["nudges"]) if part in sections.NUDGES[n][1]]
+    nudges = [n for n in nudges if sections.OPPOSITE.get(n) not in nudges or n in picked]
+    step = int(b.get("step") or said["step"])
+    t0 = float(said.get("from", b.get("from", 0)))
+    t1 = float(said.get("to", b.get("to", t0 + sections.DEFAULT_SPAN)))
+    if t1 <= t0:
+        raise HTTPException(400, "Pick where the section ends, after where it starts")
+    ini = tidy.read_ini(f)
+    row = {"folder": str(f), "title": ini.get("name", ""), "artist": ini.get("artist", ""), "part": part,
+           "from": round(t0, 2), "to": round(t1, 2), "text": text, "nudges": nudges, "step": step,
+           "models": ini.get("chc_models", ""), "by": who(req)}
+    later = [sections.NUDGES[n][0].lower() for n in nudges if n in sections.SAVED_ONLY]
+    nudges = [n for n in nudges if n not in sections.SAVED_ONLY]
+    base = {"from": t0, "to": t1, "where": said.get("where", ""), "nudges": nudges, "step": step,
+            "labels": [sections.NUDGES[n][0] for n in nudges]}
+    if later:
+        base["later"] = f"{', '.join(later).capitalize()} can't be changed from here yet, so that part is saved for Claude to read."
+    if not nudges:
+        sections.log(row | {"nudges": nudges, "later": later, "outcome": "saved" if later else "not understood" if text.strip() else "nothing asked"})
+        return base | {"change": None, "message": base.get("later") or (
+            "I couldn't turn that into a change, so it's saved for Claude to read. Try one of the buttons, or say it another way."
+            if text.strip() else "Say what's off, or pick one of the buttons.")}
+    try:
+        change = sections.propose(f, part, preview.notes(f)["parts"].get(part, []), t0, t1, nudges, step)
+    except LookupError:
+        return base | {"listen": True}
+    sections.log(row | {"nudges": nudges, "later": later, "outcome": "proposed", "before": change["before"],
+                        "after": change["after"], "removed": len(change["remove"]), "added": len(change["add"])})
+    return base | {"change": change}
 
 
 @app.post("/api/song/remove_part")

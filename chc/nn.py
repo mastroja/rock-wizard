@@ -64,7 +64,7 @@ def from_checkpoint(ck: dict, device, kind: str | None = None):
     """The NoteNet a checkpoint holds, in eval mode, knowing its tail outputs."""
     m = NoteNet(kind or ck.get("kind"), ck.get("hidden", 128), ck["state"]["out.weight"].shape[0],
                 ck.get("context", False), ck.get("down", DOWN), ck.get("layers", 0), ck.get("wide", 1),
-                ck.get("tap_head", 0)).to(device)
+                ck.get("tap_head", 0), ck.get("ext_dim", 0)).to(device)
     m.load_state_dict(ck["state"])
     m.tail = tail_of(ck)
     m.eval()
@@ -83,7 +83,7 @@ def n_lanes(kind: str) -> int:
 
 class NoteNet(nn.Module):
     def __init__(self, kind: str, hidden: int = 128, n_out: int | None = None, context: bool = False,
-                 down: int = DOWN, layers: int = 0, wide: int = 1, tap_head: int = 0):
+                 down: int = DOWN, layers: int = 0, wide: int = 1, tap_head: int = 0, ext: int = 0):
         """context: also take the whole song's feature profile (features.song_profile) next to
         every window, so the model knows where the music sits in the song's range.
         down: the recurrent layer runs at 1/down of the frame rate.
@@ -91,7 +91,9 @@ class NoteNet(nn.Module):
         moments anywhere in the window (the same riff earlier in the song), however far away.
         wide: multiplies the convolution filters.
         tap_head: channels of a small side network that adds the tap output after the others,
-        reading the same features (train.tap_head). The other outputs don't depend on it."""
+        reading the same features (train.tap_head). The other outputs don't depend on it.
+        ext: extra per-frame numbers appended after the spectrogram ones (train.mert_feats: what a
+        pre-trained music model hears), read by their own small layer next to the spectrogram's."""
         super().__init__()
         self.kind = kind
         self.down = down
@@ -115,6 +117,10 @@ class NoteNet(nn.Module):
         if context:
             self.ctx = nn.Sequential(nn.Linear(2 * n_bins * self.in_ch, 64), nn.ReLU())
             width += 64
+        self.ext = ext
+        if ext:
+            self.ext_proj = nn.Sequential(nn.Linear(ext, 192), nn.ReLU(), nn.Dropout(0.2))
+            width += 192
         self.rnn = nn.GRU(width, hidden, num_layers=2, batch_first=True, bidirectional=True, dropout=0.2)
         if layers:
             one = nn.TransformerEncoderLayer(2 * hidden, 8, 4 * hidden, dropout=0.1, activation="gelu",
@@ -142,6 +148,9 @@ class NoteNet(nn.Module):
 
     def trunk(self, x, profile=None):
         """The features (B, T, D) the outputs are read from."""
+        e = None
+        if self.ext:
+            x, e = x[..., :-self.ext], x[..., -self.ext:]
         if self.in_ch > 1:  # (B, T, ch*F) -> (B, ch, T, F)
             B, T, _ = x.shape
             x = x.view(B, T, self.in_ch, -1).permute(0, 2, 1, 3)
@@ -153,6 +162,8 @@ class NoteNet(nn.Module):
         if self.context:
             c = self.ctx(profile)[:, None, :].expand(-1, h.shape[1], -1)
             h = torch.cat([h, c], dim=-1)
+        if e is not None:
+            h = torch.cat([h, self.ext_proj(e)], dim=-1)
         T = h.shape[1]
         pad = (-T) % self.down
         hp = nn.functional.pad(h, (0, 0, 0, pad))
@@ -171,9 +182,12 @@ def predict(model: NoteNet, feats: np.ndarray, device="cuda", chunk=4096, pad=25
     model.eval()
     if model.layers:  # a chunk's edges should see as far as its middle does
         pad = 1024
-    xn = features.normalize(feats)
-    x = torch.from_numpy(xn).to(device)
+    k = getattr(model, "ext", 0)
+    xn = features.normalize(feats[:, :-k] if k else feats)  # the extra numbers come already scaled
     prof = torch.from_numpy(features.song_profile(xn))[None].to(device) if model.context else None
+    if k:
+        xn = np.concatenate([xn, np.asarray(feats[:, -k:], np.float32)], 1)
+    x = torch.from_numpy(xn).to(device)
     T = x.shape[0]
     out = np.zeros((T, model.n_out), np.float32)
     start = 0

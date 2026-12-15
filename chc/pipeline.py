@@ -146,6 +146,7 @@ def chart_stems(guitar_wav: Path, bass_wav: Path, drums_wav: Path, mix_wav: Path
     bass_x, _ = audio.read_wav(bass_wav)
     feats = {}  # model input features per part, for finding repeated sections
     ml.last.clear()  # what the models heard, for this chart's check spots (chc.spots)
+    ml.heard_extra.clear()
     if "drums" in skip:
         drum_timed = []
     elif ml.available("drums"):
@@ -195,7 +196,7 @@ def chart_stems(guitar_wav: Path, bass_wav: Path, drums_wav: Path, mix_wav: Path
             print(f"vocal chart failed: {e}", file=sys.stderr)
     progress(1.0)
     return {"guitar": gtimed, "bass": btimed, "drums": drum_timed, "vocals": sung, "beatmap": beatmap,
-            "bpm": bpm, "offset": offset, "snap": snap, "spot_probs": dict(ml.last), "skip": sorted(skip)}
+            "bpm": bpm, "offset": offset, "snap": snap, "spot_probs": dict(ml.last), "heard_extra": dict(ml.heard_extra), "skip": sorted(skip)}
 
 
 def write_chart(song_dir: Path, c: dict, title: str, artist: str, charter: str, length: float,
@@ -219,16 +220,22 @@ def write_chart(song_dir: Path, c: dict, title: str, artist: str, charter: str, 
                     year=d.year if d else "", tiers=tiers, extra=version.fields(c))
     from . import library
     library.save_original(song_dir)  # what the app wrote, to compare hand fixes against later
-    save_spots(song_dir, c.get("spot_probs") or {}, c["lead"])
+    save_spots(song_dir, c.get("spot_probs") or {}, c["lead"], c.get("heard_extra"))
     return counts
 
 
-def save_spots(song_dir: Path, probs: dict, offset: float) -> None:
-    """The chart's check spots (chc.spots). A chart is still a chart without them."""
-    from . import spots, tidy
+def save_spots(song_dir: Path, probs: dict, offset: float, extra: dict | None = None) -> None:
+    """The chart's check spots (chc.spots) and what the models heard, for redoing one section
+    (chc.sections). A chart is still a chart without them."""
+    from . import sections, spots, tidy
     if not probs:  # nothing heard: an older chart's spots don't fit this one
         (song_dir / spots.FILE).unlink(missing_ok=True)
+        (song_dir / sections.FILE).unlink(missing_ok=True)
         return
+    try:
+        sections.save_heard(song_dir, probs, extra or {}, offset, replace=True)
+    except Exception as e:
+        print(f"saving what the models heard failed: {e}", file=sys.stderr)
     try:
         models = dict(m.split(":", 1) for m in tidy.read_ini(song_dir).get("chc_models", "").split() if ":" in m)
         spots.save(song_dir, probs, offset, models)
@@ -270,6 +277,7 @@ def find_spots(song_dir: Path, on_step=lambda i: None, on_progress=lambda frac: 
         on_step(2)
         on_progress(0.75)
         ml.last.clear()
+        ml.heard_extra.clear()
         if ml.available("drums") and "drums" in wavs:
             ml.drum_notes(*audio.read_wav(wavs["drums"]))
         check()
@@ -282,6 +290,8 @@ def find_spots(song_dir: Path, on_step=lambda i: None, on_progress=lambda frac: 
         # the stems in the folder already carry the intro bars, so times line up as they are
         models = {k: ml.model_tag(k) for k in ("guitar", "bass", "drums") if ml.available(k)}
         out = spots.save(song_dir, dict(ml.last), 0.0, models)
+        from . import sections
+        sections.save_heard(song_dir, dict(ml.last), dict(ml.heard_extra), 0.0, replace=True)
         on_progress(1.0)
         return out
     finally:

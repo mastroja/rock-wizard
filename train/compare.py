@@ -29,9 +29,10 @@ def load(path):
     return ck, kind, m, data.Layout(ck.get("data", "v2"), ck.get("dm_src", "ft"))
 
 
-def songs(layout, inst, kind, split):
+def songs(layout, inst, kind, split, ext=None):
     return {s["folder"]: (i, s) for i, s in enumerate(layout.index())
-            if inst in s["notes"] and data.split_of(s) == split and layout.dm(i, s, kind).exists()}
+            if inst in s["notes"] and data.split_of(s) == split and layout.dm(i, s, kind).exists()
+            and (not ext or data.ext_path(s, layout.dm_src, ext).exists())}
 
 
 def drum_channel(lane, tom):
@@ -65,7 +66,7 @@ def score(inst, ck, kind, model, layout, rows):
         tp = fp = fn = atp = afp = afn = 0
         mix = {"snare": 0, "snare as hat": 0, "hat": 0, "hat as snare": 0}
         for i, s in rows:
-            p = cnn.predict(model, np.load(layout.dm(i, s, kind)), DEVICE)
+            p = cnn.predict(model, data.load_feats(layout, i, s, kind, ck.get("ext")), DEVICE)
             got = ml.decode_drums(p, ck.get("thr"))
             pred = [(d[0], drum_channel(d[1], d[2])) for d in got]
             truth = data.events(s, inst)
@@ -85,7 +86,7 @@ def score(inst, ck, kind, model, layout, rows):
     su = [0, 0, 0]
     tp_ = [0, 0, 0]
     for i, s in rows:
-        p, tail = cnn.split_tail(model, cnn.predict(model, np.load(layout.dm(i, s, kind)), DEVICE, tail=True))
+        p, tail = cnn.split_tail(model, cnn.predict(model, data.load_feats(layout, i, s, kind, ck.get("ext")), DEVICE, tail=True))
         got = ml.decode_fretted(inst, p, taps=tail.get("tap"), **settings)
         tapped = data.taps(s, inst)
         notes += got
@@ -126,8 +127,8 @@ def main():
     inst, old_p, new_p = sys.argv[1:4]
     split = sys.argv[4] if len(sys.argv) > 4 else "test"
     old, new = load(old_p), load(new_p)
-    a = songs(old[3], inst, old[1], split)
-    b = songs(new[3], inst, new[1], split)
+    a = songs(old[3], inst, old[1], split, old[0].get("ext"))
+    b = songs(new[3], inst, new[1], split, new[0].get("ext"))
     common = sorted(set(a) & set(b))
     print(f"{inst}: {len(common)} {split} songs in both ({len(a)} old, {len(b)} new available)")
     so = score(inst, *old, [a[f] for f in common])

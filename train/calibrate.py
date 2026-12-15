@@ -29,7 +29,7 @@ def main():
     index = layout.index()
     rows = [(i, s) for i, s in enumerate(index) if inst in s["notes"] and data.split_of(s) == "val"
             and layout.dm(i, s, kind).exists()]
-    both = [cnn.split_tail(model, cnn.predict(model, np.load(layout.dm(i, s, kind)), "cuda", tail=True)) for i, s in rows]
+    both = [cnn.split_tail(model, cnn.predict(model, data.load_feats(layout, i, s, kind, ck.get("ext")), "cuda", tail=True)) for i, s in rows]
     probs, tails = [b[0] for b in both], [b[1] for b in both]
     truths = [data.events(s, inst) for _, s in rows]
     gt_notes = [n for _, s in rows for n in s["notes"][inst]]

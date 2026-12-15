@@ -94,6 +94,22 @@ class Layout:
         return V3 / "feats" / f"{song_id(song)}_{self.dm_src}_{kind}.npy"
 
 
+def ext_path(song: dict, src: str, ext: str) -> Path:
+    """Extra per-frame inputs for a song's stem (ext 'mert': train.mert_feats), src 'clean' or a
+    separated-stem source ('sw')."""
+    return V3 / ext / f"{song_id(song)}_{src}.npy"
+
+
+def load_feats(layout, i, song, kind, ext=None, src=None) -> np.ndarray:
+    """A song's model input: the spectrogram of its separated stem (or src 'clean': its own stem),
+    with the ext inputs appended when the model reads them."""
+    f = np.load(layout.clean(i, song, kind) if src == "clean" else layout.dm(i, song, kind))
+    if not ext:
+        return f
+    e = np.load(ext_path(song, src or layout.dm_src, ext)).astype(np.float32)
+    return np.concatenate([f.astype(np.float32), e[:len(f)]], 1)
+
+
 def events(song: dict, kind: str):
     """[(time_s, channel_index)] ground truth for this instrument."""
     kind = base(kind)

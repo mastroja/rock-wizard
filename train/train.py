@@ -35,13 +35,14 @@ class Bank:
     """Memory-mapped features plus lazily built targets for a set of songs."""
 
     def __init__(self, kind, items, path, n_out=None, context=False, focus=1.0, solo_frac=0.0,
-                 onset=False, pitch_aug=0, part=False, tap=False):
+                 onset=False, pitch_aug=0, part=False, tap=False, ext=None):
         """path(i, song, kind) -> feature file. focus: loss weight for frames in fast runs and
         guitar solos; solo_frac: share of windows placed in a solo; onset: last output is a
         lane-free note start; pitch_aug: transpose windows by up to this many semitones."""
         self.kind, self.items = kind, items
         self.focus, self.solo_frac, self.onset, self.pitch_aug = focus, solo_frac, onset, pitch_aug
         self.part, self.tap = part, tap
+        self.ext = {i: np.load(ext(i, s), mmap_mode="r") for i, s in items} if ext else {}  # (--ext)
         self.taps = {}  # tapped note times per song (--tap)
         self.bars = {}  # (start, end, chords, riff) per bar of the real chart (--part)
         self.solos = {}  # guitar solo sections (seconds) per song, from the chart's solo markers
@@ -104,6 +105,8 @@ class Bank:
         x = (x - m) / sd
         if self.pitch_aug:
             x = features.transpose(x, self.kind, int(rng.integers(-self.pitch_aug, self.pitch_aug + 1)))
+        if self.ext:  # the music model's numbers stay as heard (a transposed chart barely changes)
+            x = np.concatenate([x, np.asarray(self.ext[i][a:a + len(x)], dtype=np.float32)], 1)
         t0, t1 = a / features.FPS, (a + len(x)) / features.FPS
         ev = [(t - t0, c) for t, c in self.evs[i] if _in(t, t0, t1)]
         y = np.zeros((len(x), self.n_ch), np.float32)
@@ -194,12 +197,15 @@ def attribute_scores(probs, songs, kind):
     return data.prf(*h), data.prf(*s), (d_ok / d_n if d_n else None), (z_ok / z_n if z_n else None)
 
 
-def evaluate(model, items, kind, device, path, thresholds=None, grid=(0.2, 0.3, 0.4, 0.5, 0.6)):
+def evaluate(model, items, kind, device, path, thresholds=None, grid=(0.2, 0.3, 0.4, 0.5, 0.6), ext=None):
     """Return (best lane-aware (P,R,F1), thr), any-lane (P,R,F1), attribute scores or None."""
     n_l = cnn.n_lanes(kind)
     probs, truths, parts, taps = [], [], [], []
     for i, s in items:
-        p, tail = cnn.split_tail(model, cnn.predict(model, np.load(path(i, s, kind)), device, tail=True))
+        f = np.load(path(i, s, kind))
+        if ext:
+            f = np.concatenate([f.astype(np.float32), np.load(ext(i, s)).astype(np.float32)[:len(f)]], 1)
+        p, tail = cnn.split_tail(model, cnn.predict(model, f, device, tail=True))
         probs.append(p)
         if cnn.PART[0] in tail:
             parts.append((np.stack([tail[n] for n in cnn.PART], 1), data.bar_parts(s, kind)))
@@ -301,6 +307,8 @@ def main():
     ap.add_argument("--tap", action="store_true", help="also learn which notes are taps (guitar/bass)")
     ap.add_argument("--part", action="store_true",
                     help="also learn, per bar, whether the real chart plays the chord part or the riff (needs --size)")
+    ap.add_argument("--ext", choices=["mert"], default=None,
+                    help="also read what a pre-trained music model hears (train.mert_feats)")
     ap.add_argument("--init", default=None, help="start from this model's weights (fine-tuning)")
     ap.add_argument("--index", default=None, help="another song list than the data layout's (train.rhythm)")
     ap.add_argument("--save-every", type=int, default=1000,
@@ -314,6 +322,18 @@ def main():
     layout = data.Layout(args.data, args.dm_src, args.index)
     index = layout.index()
     train_items, dm_items, val_dm, val_clean = split_items(layout, args.kind, index)
+    ext_dim, ext_clean, ext_dm = 0, None, None
+    if args.ext:
+        from . import mert_feats
+        ext_dim = mert_feats.DIMS
+        ext_clean = lambda i, s: data.ext_path(s, "clean", args.ext)
+        ext_dm = lambda i, s: data.ext_path(s, args.dm_src, args.ext)
+        has = lambda xs, f: [x for x in xs if f(*x).exists()]
+        n0 = len(train_items) + len(dm_items) + len(val_dm) + len(val_clean)
+        train_items, val_clean = has(train_items, ext_clean), has(val_clean, ext_clean)
+        dm_items, val_dm = has(dm_items, ext_dm), has(val_dm, ext_dm)
+        print(f"--ext {args.ext}: {n0 - len(train_items) - len(dm_items) - len(val_dm) - len(val_clean)} "
+              f"song stems left out for missing {args.ext} files", flush=True)
     if args.max_songs:
         train_items, dm_items = train_items[:args.max_songs], dm_items[:args.max_songs]
     if cnn.instrument(args.kind) == "drums":
@@ -322,6 +342,7 @@ def main():
         val_clean = [x for x in val_clean if not x[1].get("five_lane")]
     # score on Demucs stems when we have them: that is what the app feeds the model
     val_items, val_path = (val_dm, layout.dm) if val_dm else (val_clean, layout.clean)
+    val_ext = (ext_dm if val_dm else ext_clean) if args.ext else None
     print(f"{args.kind} ({args.data}, Demucs {args.dm_src}): {len(train_items)} original-stem + "
           f"{len(dm_items)} Demucs-stem train songs / {len(val_items)} val songs "
           f"({'Demucs' if val_dm else 'original'} stems)", flush=True)
@@ -349,17 +370,18 @@ def main():
     banks, weights = [], []
     if train_items:
         banks.append(Bank(args.kind, train_items, layout.clean, n_out, args.context, args.focus,
-                          args.solo_frac, args.onset, args.pitch_aug, args.part, args.tap))
+                          args.solo_frac, args.onset, args.pitch_aug, args.part, args.tap, ext_clean))
         weights.append(1 - args.dm_frac if dm_items else 1.0)
     if dm_items and args.dm_frac > 0:
         banks.append(Bank(args.kind, dm_items, layout.dm, n_out, args.context, args.focus,
-                          args.solo_frac, args.onset, args.pitch_aug, args.part, args.tap))
+                          args.solo_frac, args.onset, args.pitch_aug, args.part, args.tap, ext_dm))
         weights.append(args.dm_frac if train_items else 1.0)
     weights = np.array(weights) / sum(weights)
     rng = np.random.default_rng(0)
     if args.focus != 1.0 or args.solo_frac:
         print(f"solo sections in {sum(len(b.solo_items) for b in banks)} training songs", flush=True)
-    model = cnn.NoteNet(args.kind, args.hidden, n_out, args.context, args.down, args.layers, args.wide).to(device)
+    model = cnn.NoteNet(args.kind, args.hidden, n_out, args.context, args.down, args.layers, args.wide,
+                        ext=ext_dim).to(device)
     model.tail = cnn.tail_of({"tap": args.tap, "part": args.part})
     n_l = cnn.n_lanes(args.kind)
     if args.init:
@@ -400,7 +422,7 @@ def main():
                     "context": args.context, "size": args.size, "onset": args.onset, "down": args.down,
                     "focus": args.focus, "solo_frac": args.solo_frac, "layers": args.layers, "wide": args.wide,
                     "win": args.win, "pitch_aug": args.pitch_aug, "part": args.part, "tap": args.tap,
-                    "init": args.init}, out)
+                    "init": args.init, "ext": args.ext, "ext_dim": ext_dim}, out)
 
     # resumable snapshot: everything needed to carry on exactly where training stopped
     snap = out.with_name(out.stem + ".resume.pt")
@@ -441,7 +463,7 @@ def main():
         if step % 100 == 0:
             print(f"step {step} loss {run:.4f} {time.time() - t0:.0f}s", flush=True)
         if step % 2500 == 0 or step == args.steps:
-            ((p, r, f), thr), anyl, attrs = evaluate(model, val_items, args.kind, device, val_path)
+            ((p, r, f), thr), anyl, attrs = evaluate(model, val_items, args.kind, device, val_path, ext=val_ext)
             msg = f"  VAL thr {thr}: P {p:.3f} R {r:.3f} F1 {f:.3f} | any-lane F1 {anyl[2]:.3f}"
             if attrs:
                 msg += f" | hopo F1 {attrs[0][2]:.3f} sustain F1 {attrs[1][2]:.3f}"

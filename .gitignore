@@ -7,3 +7,4 @@ logs/
 .cache/
 tools/sepenv/
 models/sep/
+models/mert/

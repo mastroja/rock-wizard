@@ -134,9 +134,9 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   <p class="muted" style="font-size:18px">Pick a song and RockWizard writes a playable YARG chart for it: guitar, bass, drums and vocals, on every difficulty. It runs on a home PC, friends use it from their phones, and the charts land on the Steam Deck by themselves. This page lists what it does, how its models have improved, and what's next.</p>
   <div class="status">
     <span class="pill live"><i></i>Live at rockwizard.org</span>
-    <span class="pill"><i></i>Blaze 3.1 · Quake 2.2 · Thunder 2.0 in the app</span>
+    <span class="pill"><i></i>Blaze 3.2 · Quake 2.2 · Thunder 2.0 in the app</span>
     <span class="pill"><i></i>959 human charts to learn from</span>
-    <span class="pill"><i></i>As of Dec 14, 2026</span>
+    <span class="pill"><i></i>As of Dec 15, 2026</span>
   </div>
 </header>
 
@@ -287,6 +287,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         <tr><td class="model">Blaze 3.1</td><td class="num">Nov 10</td><td>Hears the guitar stem from BS-RoFormer, a better separator.</td><td><span class="up">Exact frets 0.273 → 0.281</span>, on time 0.879 → 0.885</td></tr>
         <tr><td class="model">Charting 3</td><td class="num">Nov 17</td><td>Held notes tuned for each model through the app's own decoding.</td><td><span class="up">Guitar holds 0.528 → 0.728</span>: 68% of real holds caught, up from 38%</td></tr>
         <tr><td class="model">Quake 2.2</td><td class="num">Nov 17</td><td>Hears the bass stem from BS-RoFormer.</td><td><span class="up">Exact frets 0.463 → 0.476</span>, melody shape 0.909 → 0.928</td></tr>
+        <tr><td class="model">Blaze 3.2</td><td class="num">Dec 14</td><td>Tap notes: a small network on top of Blaze 3.1 that leaves its notes exactly as they are.</td><td><span class="up">Taps 0.000 → 0.311</span>, every other score unchanged</td></tr>
       </tbody>
     </table>
   </div>
@@ -319,6 +320,8 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         <li><b>Choosing the chord part or the riff per bar</b><span>Run 10: it chose correctly 84% of the time but charts came out the same (0.281 vs 0.283). Even perfect choices would only lift timing from 0.857 to 0.860.</span></li>
         <li><b>Guitar and bass retrained on the bigger set, guitar with taps</b><span>Run 11: guitar found taps (0.158 F1) but its notes got worse (exact frets 0.245 vs 0.264), and bass came out even (0.462 vs 0.472).</span></li>
         <li><b>Drums on the bigger network</b><span>Run 12: the network that lifted guitar the most scored 0.750 on drums against 0.765 for the smaller one.</span></li>
+        <li><b>Rhythm guitar from 25 charts</b><span>Run 13: tuning Blaze on rhythm parts lifted timing (0.797 → 0.818) but not frets (0.357 → 0.349). Copying the lead chart (0.556) is still the better rhythm part.</span></li>
+        <li><b>Note-by-note writer, first try</b><span>Run 14: 0.255 exact frets against Blaze's 0.264. It learned from what Blaze heard on its own training songs, where Blaze is right far more often (64% vs 48%), so it learned to copy Blaze. Run 15 does it properly.</span></li>
       </ul>
     </div>
   </div>
@@ -327,31 +330,34 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 <section>
   <div class="card now">
     <span class="tag">New in the app</span>
-    <h2>A tidier library, ready for a full band</h2>
-    <p class="muted">The library now looks after itself: unplayed songs can move to the shelf, a song you already have isn't made twice, and names and spellings can be cleaned up in one go. Remote access is done, so the app works from anywhere at rockwizard.org.</p>
+    <h2>Tell it what's wrong, in your own words</h2>
+    <p class="muted">In the note highway, "Describe a section" takes a sentence like "the chorus at 1:40 is way too busy, too many notes between the chords". The app finds the place, works out what's wrong, and charts just that stretch again so you can hear it before you keep it. Guitar now charts tap notes, the app uses the whole screen on big monitors, and the library can shelve, tidy and skip duplicates.</p>
     <div class="hopes">
-      <div><b>Shelve in one tap</b><span>A suggested list with Shelve and Keep on every song, and Undo. Nothing is deleted.</span></div>
-      <div><b>Fix what's flagged</b><span>Check the models' least sure moments, or tap any note on the highway to change it.</span></div>
-      <div><b>Lead-ins repaired</b><span>Songs that start right away no longer get a squeezed first bar.</span></div>
+      <div><b>Describe a section</b><span>Fewer notes, notes between chords, chord size, holds or melody. Try it, then More or Less, Undo, or keep it.</span></div>
+      <div><b>Drag to move</b><span>Drag a note to another fret or a little earlier or later, on top of tapping to fix.</span></div>
+      <div><b>Every fix teaches</b><span>Kept sections and fixes are moments you checked, saved so the models can learn your taste.</span></div>
     </div>
   </div>
 </section>
 
 <section>
-  <div class="sec-head"><h2>What's next</h2><p class="muted">Stage Tour instruments are on the way, and they work with YARG, so drums and vocals come first. Training runs still go one at a time on the graphics card.</p></div>
+  <div class="sec-head"><h2>What's next</h2><p class="muted">Guitar frets are the biggest gap: Blaze gets 0.26–0.28 exact frets where two humans agree about 0.52. The plan goes after that from every side, best bet first. Training runs still go one at a time on the graphics card.</p></div>
   <div class="road">
-    <div class="active"><div><b>Better vocal timing and words</b><span>Pitch is good, but only a bit over half the syllables start within 0.1 s of the human's, and about a third of the singing charted isn't in the human chart. Tuning this needs no training run.</span></div><em>Next</em></div>
+    <div class="active"><div><b>Note-by-note writer, done properly (run 15)</b><span>Four copies of Blaze, each trained without a quarter of the songs, so the writer learns from what Blaze hears on songs it doesn't know, as in the app. Then the writer is trained again and scored. About 4 nights.</span></div><em>Training now</em></div>
+    <div><div><b>Better ears: a pre-trained music model</b><span>Blaze learned to hear guitar from about 950 songs. Free models trained on many thousands of hours of music (MERT is the best known) could give it far better hearing of pitch, which is what frets mostly follow. The biggest expected jump. Needs a download (about 1.3 GB, free for non-commercial use).</span></div><em>Next</em></div>
+    <div><div><b>A pitch transcriber as a helper</b><span>Spotify's Basic Pitch turns audio into played notes with pitches. Feeding those to Blaze and the writer could help frets go up and down with the melody. Small, quick to try, and a download.</span></div><em>Next</em></div>
+    <div><div><b>More human charts</b><span>More training data usually helps the most, for every instrument. Doubling the 959 charts would lift guitar, bass and drums together.</span></div><em>When there are charts to add</em></div>
+    <div><div><b>One model from audio to the whole chart</b><span>A rebuild that writes the chart straight from the audio, timing and frets together. The biggest possible upside, but it needs the most data, so it comes after better ears and more charts.</span></div><em>Later</em></div>
+    <div><div><b>Learn from your fixes and section notes</b><span>Moments you fixed or checked, and sections you described and kept, become training data once there are a few hundred.</span></div><em>As fixes add up</em></div>
     <div><div><b>Full-band play test</b><span>Play drums and vocals on RockWizard charts, rate them, and fix drum notes with tap-to-fix.</span></div><em>When the gear arrives</em></div>
     <div><div><b>Keys</b><span>A keyboard part for songs with piano or synth, if there's something to play it on. 52 human charts to start from, and run 12 already made the stereo stems it needs.</span></div><em>Planned</em></div>
-    <div><div><b>Taps on Blaze 3.1</b><span>A small tap output added on top of guitar that leaves its notes exactly as they are, since a separate tap model cost note accuracy.</span></div><em>Planned</em></div>
-    <div><div><b>Rhythm guitar part</b><span>A second guitar part for songs with a rhythm guitar. Only 25 human charts to start from.</span></div><em>Later</em></div>
-    <div><div><b>Note-by-note writer</b><span>A model that writes each note knowing the ones before it, the way a charter does, to close more of the gap to the ceiling.</span></div><em>Later</em></div>
   </div>
   <div class="twocol">
     <div class="card">
       <h3 style="margin-bottom:12px">App features planned</h3>
       <ul class="list">
-        <li><b>Learn from fixes</b><span>Once there are a few hundred tap fixes, they become training data so the models learn your taste.</span></li>
+        <li><b>Hammer-ons and taps from section notes</b><span>"Too many hammer-ons here" is saved but can't change the chart yet.</span></li>
+        <li><b>Better vocal timing</b><span>Words now land 0.09 s later, so 56% of syllables start within 0.1 s of the human's, up from 50%. About a third of the singing charted still isn't in the human chart.</span></li>
       </ul>
     </div>
     <div class="card">
@@ -363,7 +369,7 @@ html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   </div>
 </section>
 
-<footer>Model numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026; vocals from train.eval_vocals and the plans as of Dec 14. Test songs never take part in training or tuning.</footer>
+<footer>Model numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026; vocals from train.eval_vocals as of Dec 14; runs 13 and 14 and the plans as of Dec 15. Test songs never take part in training or tuning.</footer>
 </div>
 </body>
 </html>

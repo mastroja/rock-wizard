@@ -17,6 +17,9 @@ transformer over notes). It learns from human charts: their notes, with what Bla
 Some notes are dropped and some earlier frets scrambled while it learns, since in use its notes
 come from Blaze's timing and its earlier frets from itself.
 
+--oof (run 15): training songs are heard by the held-out copy of Blaze that never learned them
+(train.oof), not by Blaze itself, which knows them by heart and would teach the writer to copy it.
+
 --smoke runs every step on a handful of songs on whatever device is there, into its own folder
 (never a model to use). Only human charts are learned from (train.charts.index_library)."""
 import argparse
@@ -40,6 +43,7 @@ START = len(SHAPES)       # the token before a song's first note
 WIN = 192                 # notes per training window
 KEEP = 64                 # notes carried over as context when writing a long song in windows
 DROP, SCRAMBLE = 0.1, 0.15
+LANES = slice(-13, -8)    # Blaze's five lane outputs in a note vector (trunk features, then its 13 outputs)
 
 
 def shape_of(lanes) -> int:
@@ -98,12 +102,21 @@ def songs(split=None, smoke=False):
     return layout, kind, rows
 
 
-def cache(out_dir: Path, device, smoke=False):
+def cache(out_dir: Path, device, smoke=False, folds: str | None = None):
     """Per song: what Blaze hears at each human note (h_*), and on val/test songs also Blaze's own
-    notes as the app decodes them (b_*), so the writer can be scored on exactly those notes."""
+    notes as the app decodes them (b_*), so the writer can be scored on exactly those notes.
+    folds: a model path pattern with {k} (train.oof): training songs are heard by the copy of
+    Blaze that left them out."""
     from chc import ml
+    from . import oof
     out_dir.mkdir(parents=True, exist_ok=True)
     ck, model = load_base(device)
+    held = {}
+    if folds:
+        for k in range(oof.FOLDS):
+            path = oof.model_path(k, folds)
+            held[k] = cnn.from_checkpoint(torch.load(path, map_location=device, weights_only=False), device)
+            print(f"fold {k}: {path}", flush=True)
     settings = tap_head.settings_of(BASE, ck)
     todo = [(sp, r) for sp in ("train", "val", "test") for r in songs(sp, smoke)[2]]
     layout, kind, _ = songs()
@@ -112,7 +125,8 @@ def cache(out_dir: Path, device, smoke=False):
         path = out_dir / f"{data.song_id(s)}.npz"
         if path.exists():
             continue
-        z, p = heard(model, np.load(layout.dm(i, s, kind)), device)
+        hearer = held[oof.fold_of(s)] if held and split == "train" else model
+        z, p = heard(hearer, np.load(layout.dm(i, s, kind)), device)
         notes = s["notes"]["guitar"]
         h_t = np.array([n[0] for n in notes], float)
         rec = {"h_t": h_t, "h_y": np.array([shape_of(n[1]) for n in notes], np.int16),
@@ -318,6 +332,8 @@ def main():
     ap.add_argument("--dir", default=str(data.V3 / "fretw"))
     ap.add_argument("--out", default="models/v3/fret_writer.pt")
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--oof", nargs="?", const="models/v3/blaze_fold{k}.pt", default=None,
+                    help="cache: training songs heard by the held-out copies of Blaze (train.oof)")
     args = ap.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     folder, out = Path(args.dir), Path(args.out)
@@ -325,14 +341,14 @@ def main():
         raise SystemExit("--smoke needs its own --dir and --out")
     out.parent.mkdir(parents=True, exist_ok=True)
     if args.what == "cache":
-        cache(folder, device, args.smoke)
+        cache(folder, device, args.smoke, args.oof)
     elif args.what == "train":
         train(folder, out, 3 if args.smoke else args.steps, device, args.smoke)
     else:
         recs = load_recs(folder, "test")
         sc = score_songs(load_writer(out, device), recs, device)
         print(f"test songs: {len(recs)}, same notes for both (Blaze's timing)")
-        print(f"{'':28s} {'Blaze 3.1':>10s} {'writer':>10s}")
+        print(f"{'':28s} {'Blaze':>10s} {'writer':>10s}")
         for k in sc["blaze"]:
             print(f"{k:28s} {sc['blaze'][k]:10.3f} {sc['writer'][k]:10.3f}")
 

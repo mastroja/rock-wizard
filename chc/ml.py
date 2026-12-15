@@ -13,6 +13,7 @@ _settings: dict = {}  # per-kind decoding thresholds saved in the model file
 _meta: dict = {}  # per-kind feature kind and expected stem source
 _tags: dict = {}  # (model file, mtime) -> fingerprint
 last: dict = {}  # part -> (frame probabilities, note threshold) of the last chart made, for chc.spots
+heard_extra: dict = {}  # part -> {"model": which model file heard it, "tap": its tap column}, for chc.sections
 
 
 def available(kind: str) -> bool:
@@ -196,6 +197,7 @@ def fretted_notes(kind: str, wave: np.ndarray, sr: int, with_features=False, sty
         settings["thr"] += CLEANER_THR
     settings["thr"] *= sensitivity  # under 1: more willing to call something a note
     last[kind] = (prob, settings["thr"])
+    heard_extra[kind] = {"model": model, "tap": tail.get("tap")}
     notes = decode_fretted(kind, prob, taps=tail.get("tap"), **settings)
     return (notes, feats) if with_features else notes
 
