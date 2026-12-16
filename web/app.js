@@ -72,8 +72,36 @@ document.addEventListener("click", (e) => {
   player.play().catch(() => {});
 });
 
+// ---------- themes: your profile's look for the whole app, wherever you're signed in ----------
+const THEMES = [
+  ["wizard", "Wizard", "The classic purple haze", "Rock and roll"],
+  ["ampstack", "Amp Stack", "Black tolex, gold piping", "Rock and roll"],
+  ["punkzine", "Punk Zine", "Photocopied pink and acid yellow", "Rock and roll"],
+  ["sunsetstrip", "Sunset Strip", "Eighties glam, hairspray sold separately", "Rock and roll"],
+  ["flannel", "Flannel", "Seattle, 1991", "Rock and roll"],
+  ["blackened", "Blackened", "Corpse paint and blood red", "Rock and roll"],
+  ["vault", "Vault Terminal", "Green phosphor from the bunker", "Games and monsters"],
+  ["kaiju", "Kaiju", "Atomic breath blue", "Games and monsters"],
+  ["outrun", "Outrun", "Neon grid at midnight", "Games and monsters"],
+  ["hellfire", "Hellfire", "Rip and tear orange", "Games and monsters"],
+  ["pocket", "Pocket", "Four shades of handheld green", "Games and monsters"],
+];
+const themeName = (t) => (THEMES.find((x) => x[0] === t) || THEMES[0])[1];
+const homeText = (me) => me && (me.home || ((me.who || me.name) ? `${me.who || me.name}'s home base` : ""));
+function applyTheme(theme, home) {
+  const root = document.documentElement;
+  if (theme && theme !== "wizard") root.dataset.theme = theme; else root.removeAttribute("data-theme");
+  try { localStorage.setItem("rw-theme", theme || "wizard"); if (home !== undefined) localStorage.setItem("rw-home", home || ""); } catch (e) { /* private mode */ }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bg").trim() || "#0c0d1a";
+  if (home !== undefined) document.querySelectorAll(".homebase").forEach((el) => { el.textContent = home || ""; });
+}
+// the last theme straight away, so the app doesn't flash purple before /api/me answers
+try { applyTheme(localStorage.getItem("rw-theme") || "wizard", localStorage.getItem("rw-home") || ""); } catch (e) { /* private mode */ }
+const themeVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
 function confetti() {
-  const colors = ["#8b5cff", "#d54cff", "#ff4ca8", "#35d08b", "#ffb547", "#eef0ff"];
+  const colors = [themeVar("--g1") || "#8b5cff", themeVar("--accent2") || "#d54cff", themeVar("--g3") || "#ff4ca8", "#35d08b", "#ffb547", themeVar("--text") || "#eef0ff"];
   const box = document.createElement("div"); box.className = "confetti";
   box.innerHTML = Array.from({ length: 70 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${colors[i % colors.length]};--dx:${Math.round(Math.random() * 240 - 120)}px;--r:${Math.round(Math.random() * 900 - 450)}deg;animation-delay:${(Math.random() * 0.35).toFixed(2)}s;animation-duration:${(1.6 + Math.random() * 1.2).toFixed(2)}s"></i>`).join("");
   document.body.append(box);
@@ -2665,8 +2693,9 @@ async function renderProfile() {
   if (view() !== "profile" || hashArg("name") !== name) return;
   const n = (w) => p.songs.filter((s) => s.where === w).length;
   page(esc(p.name), p.me ? "Your profile" : `${esc(p.name)}'s profile`, `
-    <div class="card profhead">${avatar(p.name, p.color, "huge" + (p.online ? " on" : ""), false)}
+    <div class="card profhead themed" data-theme="${esc(p.theme || "wizard")}">${avatar(p.name, p.color, "huge" + (p.online ? " on" : ""), false)}
       <div class="grow" style="min-width:0">
+        <div class="homeline">${esc(p.home_label || `${p.name}'s home base`)}</div>
         <div class="row wrap" style="gap:8px"><h2 style="margin:0">${esc(p.name)}</h2>${p.me ? `<span class="faint">(you)</span>` : ""}${p.owner ? `<span class="chip accent">Host</span>` : ""}${p.home ? `<span class="chip" title="Has a RockWizard of their own">Guest</span>` : ""}</div>
         ${crownsHTML(p.crowns)}
         <div class="faint">${p.online ? "Here now" : p.last ? `Last here ${since(p.last)}` : p.home ? "Hasn't been on your RockWizard yet" : "Not seen yet"}</div>
@@ -2674,6 +2703,7 @@ async function renderProfile() {
         ${p.me ? `<div class="row wrap" style="gap:12px;margin-top:12px;align-items:center"><button class="btn small" id="profav">${p.avatar || p.photo ? "Edit avatar" : "Make an avatar"}</button>
           <div class="swatches" title="Your colour: on your name and on songs you add">${(S.me.colors || []).map((c) => `<button class="swatch${c === S.me.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Use this colour"></button>`).join("")}</div></div>` : ""}
       </div></div>
+    ${p.me ? homeBaseHTML(p) : ""}
     ${p.home ? homeHTML(p.name, p.home) : ""}
     <div class="card"><h2>Bands</h2>${p.bands.length ? `<div class="row wrap" style="gap:10px">${p.bands.map((b) =>
       `<button class="bandchip" data-band="${esc(b.id)}"><span class="bandlogo tiny">${bandArt(b)}</span><b>${esc(b.name)}</b><span class="avstack">${b.members.slice(0, 5).map((m) => avatar(m, "", "", false)).join("")}</span></button>`).join("")}</div>`
@@ -2744,6 +2774,43 @@ async function renderProfile() {
     try { S.me = await post("/api/me", { color: b.dataset.color }); await loadPeople(); toast("Colour saved"); renderProfile(); } catch (e) { toast(e.message); }
   });
   const tb = $("#tobands"); if (tb) tb.onclick = () => { partyTab = "bands"; };
+  if (p.me) wireHomeBase(p);
+}
+
+// Your home base: a colour theme for the whole app and the line under the logo
+function homeBaseHTML(p) {
+  const groups = [...new Set(THEMES.map((t) => t[3]))], cur = p.theme || "wizard";
+  return `<div class="card"><details class="fold" id="hbfold"${prof.hbOpen ? " open" : ""}><summary><h2>Your home base</h2> <span class="faint">${esc(themeName(cur))} theme</span></summary>
+    <p class="faint" style="margin:6px 0 12px">Your theme changes the whole app for you, on every phone or PC you're signed in on. Your friends see it on your profile.</p>
+    <label class="faint" for="hbtext" style="font-size:13px">The line under the logo</label>
+    <div class="homefield" style="margin:4px 0 6px"><input id="hbtext" maxlength="32" placeholder="${esc(`${p.name}'s home base`)}" value="${esc(p.home_label || "")}">
+      <button class="btn small" id="hbsave">Save</button></div>
+    ${groups.map((g) => `<div class="themegroup">${g}</div><div class="themegrid">${THEMES.filter((t) => t[3] === g).map(([id, name, blurb]) =>
+      `<button class="themeopt themed${cur === id ? " on" : ""}" data-theme="${id}" data-pick="${id}" aria-pressed="${cur === id}">
+        <div class="tp"><i></i><i></i><i></i></div><b>${esc(name)}</b><span>${esc(blurb)}</span></button>`).join("")}</div>`).join("")}
+  </details></div>`;
+}
+function wireHomeBase(p) {
+  const fold = $("#hbfold"); fold.ontoggle = () => { prof.hbOpen = fold.open; };  // stays open when the page redraws
+  $$("[data-pick]").forEach((b) => b.onclick = async () => {
+    const t = b.dataset.pick;
+    applyTheme(t);  // straight away; the server keeps it for your other devices
+    $$("[data-pick]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    const head = $(".profhead"); if (head) head.dataset.theme = t;
+    const sum = $("#hbfold summary .faint"); if (sum) sum.textContent = `${themeName(t)} theme`;
+    try { S.me = await post("/api/me", { theme: t }); p.theme = t; toast(`${themeName(t)} it is`); }
+    catch (e) { toast(e.message); applyTheme(p.theme); }
+  });
+  const inp = $("#hbtext"), save = async () => {
+    try {
+      S.me = await post("/api/me", { home: inp.value }); p.home_label = S.me.home;
+      applyTheme(S.me.theme, homeText(S.me)); inp.value = S.me.home;
+      const hl = $(".profhead .homeline"); if (hl) hl.textContent = homeText(S.me);
+      toast("Saved");
+    } catch (e) { toast(e.message); }
+  };
+  $("#hbsave").onclick = save;
+  inp.onkeydown = (e) => { if (e.key === "Enter") save(); };
 }
 
 // A person's phones on this app and the card from their own RockWizard, on their page (owner only):
@@ -4149,6 +4216,7 @@ async function askName(again = false) {
 (async () => {
   try { S.settings = await api("/api/settings"); S.me = await api("/api/me"); } catch (e) { $("#main").innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
   if (!S.me.owner && !S.me.name) await askName();
+  applyTheme(S.me.theme, homeText(S.me));
   loadPeople().then(() => { if (["queue", "staging", "live"].includes(view())) render(); });  // names get their colours
   loadHearts();
   renderNav(); render(); refresh();

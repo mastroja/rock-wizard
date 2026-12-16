@@ -98,6 +98,40 @@ def color_of(name: str) -> str:
     return COLORS[sum(key_of(name).encode()) % len(COLORS)]
 
 
+# A person's look for the whole app (their "home base"), and the line under the logo that says whose it is.
+THEMES = ("wizard", "ampstack", "punkzine", "sunsetstrip", "flannel", "blackened",
+          "vault", "kaiju", "outrun", "hellfire", "pocket")
+
+
+def theme_of(name: str) -> str:
+    with _lock:
+        t = (_d()["profiles"].get(key_of(name)) or {}).get("theme")
+    return t if t in THEMES else "wizard"
+
+
+def set_theme(name: str, theme: str) -> str:
+    if theme not in THEMES:
+        raise ValueError("pick one of the themes shown")
+    with _lock:
+        _d()["profiles"].setdefault(key_of(name), {})["theme"] = theme
+        _save()
+    return theme
+
+
+def home_of(name: str) -> str:
+    """The line under the logo, e.g. "The Basement"; "" for the plain "<name>'s home base"."""
+    with _lock:
+        return (_d()["profiles"].get(key_of(name)) or {}).get("home", "")
+
+
+def set_home(name: str, text: str) -> str:
+    text = " ".join(str(text or "").split())[:32]
+    with _lock:
+        _d()["profiles"].setdefault(key_of(name), {})["home"] = text
+        _save()
+    return text
+
+
 def set_color(name: str, color: str) -> str:
     if color not in COLORS:
         raise ValueError("pick one of the colours shown")

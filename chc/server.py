@@ -444,7 +444,9 @@ def me(request: Request):
     return {"local": d is None, "owner": is_owner(request), "name": cfg.get("charter", "") if d is None else d.get("name", ""),
             "who": name, "color": social.color_of(name) if name else "", "colors": social.COLORS,
             "avatar": social.avatar_of(name) if name else None, "avatar_parts": social.AVATAR_PARTS,
-            "photo": social.photo_of(name) if name else 0, "logo_parts": social.LOGO_PARTS}
+            "photo": social.photo_of(name) if name else 0, "logo_parts": social.LOGO_PARTS,
+            "theme": social.theme_of(name) if name else "wizard", "themes": social.THEMES,
+            "home": social.home_of(name) if name else ""}
 
 
 @app.post("/api/me")
@@ -456,12 +458,16 @@ async def set_me(request: Request):
             social.set_color(who(request), str(b["color"]))
         if "avatar" in b:  # built on their profile page; null goes back to initials
             social.set_avatar(who(request), b["avatar"])
+        if "theme" in b:  # their colour theme for the whole app, wherever they're signed in
+            social.set_theme(who(request), str(b["theme"]))
+        if "home" in b:  # the line under the logo: whose home base this is
+            social.set_home(who(request), b["home"])
     except ValueError as e:
         raise HTTPException(400, str(e))
     if "photo" in b and not b["photo"]:  # back to the built avatar (or initials)
         photo_path(who(request)).unlink(missing_ok=True)
         social.set_photo(who(request), 0)
-    if "name" not in b and any(k in b for k in ("color", "avatar", "photo")):
+    if "name" not in b and any(k in b for k in ("color", "avatar", "photo", "theme", "home")):
         return me(request)
     if d is None:
         raise HTTPException(400, "This PC is the owner's")
@@ -1894,7 +1900,8 @@ def profile(name: str, request: Request):
     home = guests.get(social.person_id(p["name"])) if p.get("guest") else None
     if home:  # what they did on their own RockWizard, from their card; it never counts on the boards here
         extra["home"] = {k: v for k, v in home["card"].items() if k not in ("what", "v", "look")} | {"updated": home["updated"]}
-    return p | {"songs": songs, "bands": mine, "scores": _scores_out(social.scores_of(p["name"]))} | extra
+    return p | {"songs": songs, "bands": mine, "scores": _scores_out(social.scores_of(p["name"])),
+                "theme": social.theme_of(p["name"]), "home_label": social.home_of(p["name"])} | extra
 
 
 @app.get("/api/songs/find")
