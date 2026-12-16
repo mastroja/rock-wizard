@@ -1605,10 +1605,13 @@ function showMyProfile(p) {
     <label class="field" style="margin-top:14px">People on this app</label>
     <div class="row wrap" style="gap:6px">${p.people.map((x) => `<span class="chip"${tint(x.name)} title="Profile ${esc(x.id.slice(0, 8))}">${esc(x.name)}${x.me ? " (you)" : ""}</span>`).join("")}</div>
     <p class="faint">Everyone else here is a local person on this app. When they install RockWizard themselves, they'll bring a profile of their own.</p>
+    <label class="field" style="margin-top:14px">Your card</label>
+    <div id="mycard"><span class="spinner"></span></div>
     ${p.local ? `<div class="row wrap" style="gap:8px;margin-top:12px"><button class="btn" id="pbackup">Back up profile</button>
         <label class="btn">Restore from backup<input type="file" id="prestore" accept=".json,application/json" hidden></label></div>
       <div class="faint" style="margin-top:6px">The backup holds your profile's secret key. Keep it somewhere safe and don't share it: whoever has it can be you.</div>`
       : `<p class="faint">Back up your profile from the PC itself.</p>`}`;
+  api("/api/mycard").then(showMyCard).catch((e) => { const box = $("#mycard"); if (box) box.innerHTML = `<span class="chip red">${esc(e.message)}</span>`; });
   const bk = $("#pbackup");
   if (bk) bk.onclick = async () => {
     const folder = desk() ? await desk().pick_folder() : "";
@@ -1624,6 +1627,29 @@ function showMyProfile(p) {
     if (backup.id === p.id) { toast("That backup is this profile already"); return; }
     if (!confirm("Replace this app's profile with the one in the backup? Use this after reinstalling, to be the same person again. The profile here now is lost unless it's backed up.")) return;
     try { showMyProfile(await post("/api/myprofile/restore", { backup })); toast("Profile restored"); }
+    catch (e) { toast(e.message); }
+  };
+}
+
+// The card: what other people's RockWizards will see of you (chc/card.py), with a switch per part.
+function showMyCard(c) {
+  const box = $("#mycard"); if (!box) return;
+  const kb = Math.max(1, Math.round(c.bytes / 1024));
+  box.innerHTML = `<p class="muted" style="margin-top:0">What other people's RockWizards will see of you: your name, look and games, plus what you switch on here. Nothing is sent anywhere yet.</p>
+    ${c.parts.map((x) => `<label class="item check" style="border:0;padding:4px 0"><input type="checkbox" data-cardpart="${x.part}" ${x.on ? "checked" : ""}>
+      <div class="grow">${esc(x.label)} <span class="faint">· ${x.count}</span></div></label>`).join("")}
+    <div class="row wrap" style="gap:8px;margin-top:8px;align-items:center">
+      ${c.local ? `<button class="btn" id="cardsave">Save card file</button>` : ""}
+      <span class="faint">About ${kb} KB${c.has_photo ? ", photo included" : ""}</span></div>`;
+  $$("[data-cardpart]", box).forEach((cb) => cb.onchange = async () => {
+    try { showMyCard(await post("/api/mycard/share", { [cb.dataset.cardpart]: cb.checked })); toast(cb.checked ? "On your card" : "Off your card"); }
+    catch (e) { toast(e.message); cb.checked = !cb.checked; }
+  });
+  const sv = $("#cardsave");
+  if (sv) sv.onclick = async () => {
+    const folder = desk() ? await desk().pick_folder() : "";
+    if (desk() && !folder) return;
+    try { const r = await post("/api/mycard/save", { folder }); toast(`Saved to ${r.path}`); }
     catch (e) { toast(e.message); }
   };
 }

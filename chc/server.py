@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, feedback, fixes, sections, shelf, spots, gamescores, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -2374,6 +2374,68 @@ async def my_profile_restore(request: Request):
         raise HTTPException(400, str(e))
     link_people()
     return my_profile(request)
+
+
+# ---------- the profile card (chc.card): what other people's RockWizards will see of you ----------
+def _card_inputs() -> dict:
+    """Everything the card can carry about the owner, before the switches pick what goes in."""
+    name = owner_name()
+    k = social.key_of(name)
+    lookup = _song_lookup()
+    hearts = []
+    for key in social.hearts_of(name):
+        r = lookup.get(key)
+        a, _, t = key.partition("|")
+        hearts.append({"artist": r["artist"], "title": r["title"]} if r else {"artist": a, "title": t})
+    return {"songs": [r for r in song_index() if r["by"] == k], "scores": social.scores_of(name),
+            "hearts": hearts, "bands": [b for b in social.bands() if social.is_member(b, name)]}
+
+
+def my_card() -> dict:
+    name = owner_name()
+    photo = photo_path(name)
+    return card.build(ident=identity.get(), name=name,
+                      games=[g for g, k in (("Clone Hero", "clonehero_exe"), ("YARG", "yarg_exe")) if cfg.get(k)],
+                      color=social.color_of(name), avatar=social.avatar_of(name),
+                      photo=photo.read_bytes() if social.photo_of(name) and photo.exists() else None,
+                      share=card.share_of(cfg.get("card_share")), **_card_inputs())
+
+
+@app.get("/api/mycard")
+def my_card_info(request: Request):
+    """The switches, how much each part holds, and how big the card is."""
+    require_owner(request)
+    share, n = card.share_of(cfg.get("card_share")), card.counts(**_card_inputs())
+    c = my_card()
+    return {"parts": [{"part": k, "label": label, "on": share[k], "count": n[k]} for k, (label, _) in card.PARTS.items()],
+            "bytes": len(json.dumps(c)), "has_photo": bool(c["look"]["photo"]), "local": is_local(request)}
+
+
+@app.post("/api/mycard/share")
+async def my_card_share(request: Request):
+    """Turn parts of the card on or off: {songs: true, scores: false, ...}."""
+    require_owner(request)
+    b = await request.json()
+    share = card.share_of(cfg.get("card_share"))
+    share.update({k: bool(b[k]) for k in card.PARTS if k in b})
+    cfg["card_share"] = share
+    save_config(cfg)
+    return my_card_info(request)
+
+
+@app.post("/api/mycard/save")
+async def my_card_save(request: Request):
+    """Save the card as a file in {folder} (default: Documents), to hand to someone. On this PC only."""
+    if not is_local(request):
+        raise HTTPException(403, "Save your card from the PC itself")
+    folder = str((await request.json()).get("folder") or "").strip()
+    f = (Path(folder) if folder else Path.home() / "Documents") / card.file_name(owner_name())
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(my_card(), indent=1, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:
+        raise HTTPException(400, f"Couldn't save the card there: {e}")
+    return {"path": str(f)}
 
 
 def _yarg_person(profile_id: str, player: str, people: list[str]) -> str | None:
