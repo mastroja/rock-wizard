@@ -1854,7 +1854,7 @@ def people(request: Request):
         r["owner"] = r["owner"] or bool(d.get("owner"))
         r["last"] = max(r["last"], d.get("last", 0))
     for g in guests.all_guests():  # people added from their own RockWizard's card
-        n = g["card"]["name"]
+        n = guests.here_name(g)
         rows.setdefault(social.key_of(n), {"name": n, "owner": False, "last": 0})["guest"] = True
     added = added_counts()
     me_key = social.key_of(who(request))
@@ -2452,8 +2452,8 @@ GUEST_CARD_MAX = 6 * 1024 * 1024
 def guest_list(request: Request):
     require_owner(request)
     here = {social.key_of(d["name"]) for d in devices().values() if d.get("name")}
-    return [{"id": c["id"], "name": c["name"], "handle": c["handle"], "games": c["games"], "made": c["made"],
-             "added": g["added"], "updated": g["updated"], "here": social.key_of(c["name"]) in here,
+    return [{"id": c["id"], "name": guests.here_name(g), "card_name": c["name"], "handle": c["handle"], "games": c["games"],
+             "made": c["made"], "added": g["added"], "updated": g["updated"], "here": social.key_of(guests.here_name(g)) in here,
              "counts": {k: len(c.get(k, [])) for k in card.PARTS}}
             for g in guests.all_guests() for c in [g["card"]]]
 
@@ -2483,8 +2483,9 @@ def _guest_look(name: str, c: dict, photo: bytes | None) -> None:
 
 @app.post("/api/guests")
 async def guest_add(request: Request):
-    """Add someone from their profile card: {card, same}. `same` says a person already here under
-    that name is the card's owner (their phone was here before they had RockWizard themselves)."""
+    """Add someone from their profile card: {card, as}. `as` is who they are here: someone already
+    on this app (their phone was here before they had RockWizard themselves, maybe under another
+    name), or "" for someone new, who goes by the card's name. A card already here keeps its person."""
     require_owner(request)
     raw = await request.body()
     if len(raw) > GUEST_CARD_MAX:
@@ -2494,23 +2495,26 @@ async def guest_add(request: Request):
         c, photo = guests.read(b.get("card") if isinstance(b, dict) else None)
     except ValueError as e:  # guests.read says what's wrong; a file that isn't JSON at all gets the plain answer
         raise HTTPException(400, str(e) if "card" in str(e) else "That isn't a RockWizard profile card")
-    name, k = c["name"], social.key_of(c["name"])
     if c["id"] == identity.profile_id():
         raise HTTPException(400, "That's your own card")
-    if k == social.key_of(owner_name()):
-        raise HTTPException(400, f"That card is for someone called {name}, the same name as you. "
-                                 "Two people with one name can't both be here yet.")
-    other = next((g for g in guests.all_guests() if social.key_of(g["card"]["name"]) == k and g["card"]["id"] != c["id"]), None)
-    if other:
-        raise HTTPException(400, f"Another {name} is already a guest here, from a different RockWizard")
     old = guests.get(c["id"])
+    chosen = " ".join(str(b.get("as") or "").split())
+    name = chosen or (guests.here_name(old) if old else c["name"])
+    k = social.key_of(name)
+    if k == social.key_of(owner_name()):
+        raise HTTPException(400, f"{name} is you. Pick who this card belongs to, or add them as someone new.")
+    other = next((g for g in guests.all_guests() if social.key_of(guests.here_name(g)) == k and g["card"]["id"] != c["id"]), None)
+    if other:
+        raise HTTPException(400, f"{name} already has a card here, from a different RockWizard")
     local = any(social.key_of(d.get("name", "")) == k for d in devices().values())
-    if local and social.person_id(name) != c["id"] and not b.get("same"):
-        raise HTTPException(409, f"{name} is already here. Same person? Only say yes if this card is from {name}'s own RockWizard.")
-    if old and social.key_of(old["card"]["name"]) != k:  # they renamed themselves at home
-        social.claim_person(old["card"]["name"], secrets.token_hex(16))
+    if chosen and not local and not (old and social.key_of(guests.here_name(old)) == k):
+        raise HTTPException(400, f"Nobody called {name} is here")
+    if not chosen and not old and local:
+        raise HTTPException(409, f"Someone called {name} is already here. Pick who this card belongs to.")
+    if old and social.key_of(guests.here_name(old)) != k:  # the card moves to someone else here
+        social.claim_person(guests.here_name(old), secrets.token_hex(16))
     social.claim_person(name, c["id"])
-    guests.save(c)
+    guests.save(c, name)
     _guest_look(name, c, photo)
     return {"name": name, "updated": bool(old), "guests": guest_list(request)}
 
@@ -2522,7 +2526,7 @@ def guest_remove(pid: str, request: Request):
     rec = guests.remove(pid)
     if not rec:
         raise HTTPException(404, "That guest isn't here")
-    social.claim_person(rec["card"]["name"], secrets.token_hex(16))
+    social.claim_person(guests.here_name(rec), secrets.token_hex(16))
     return guest_list(request)
 
 

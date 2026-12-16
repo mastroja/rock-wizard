@@ -292,6 +292,7 @@ const ICON = {
   queue: P('<path d="M4 6h11M4 12h11M4 18h7"/><path d="m17 15 3 3-3 3"/>'),
   staging: P('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>'),
   library: P('<path d="M4 4h4v16H4zM10 4h4v16h-4z"/><path d="m16.5 4.5 3.8 1 -3.9 14.9-3.8-1z"/>'),
+  songs: P('<path d="M4 4h4v16H4zM10 4h4v16h-4z"/><path d="m16.5 4.5 3.8 1 -3.9 14.9-3.8-1z"/>'),
   settings: P('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
   upload: P('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>'),
   live: P('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
@@ -300,7 +301,10 @@ const ICON = {
   party: P('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8.2 5 2 5 4.9"/>'),
   rocket: P('<path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2"/><path d="M14 4c3-1 6-1 6-1s0 3-1 6l-6 6-5-5z"/><path d="M9 10 5 9l-2 2 4 1M14 15l1 4 2-2-1-4"/>'),
 };
-const VIEWS = [["create", "Create"], ["queue", "Queue"], ["staging", "Staging"], ["live", "Quickplay"], ["party", "Backstage"], ["library", "Library"], ["settings", "Settings"]];
+const VIEWS = [["create", "Create"], ["queue", "Queue"], ["songs", "Songs"], ["party", "Backstage"], ["settings", "Settings"]];
+// Songs is one menu item with three tabs: Staging, Quickplay and Library (Tidy, the owner's only)
+const SONG_TABS = [["staging", "Staging"], ["live", "Quickplay"], ["library", "Tidy"]];
+let songsView = "live";
 
 // ---------- state + shell ----------
 const S = { settings: {}, jobs: [], status: {}, staging: null, me: { owner: true, name: "" },
@@ -309,11 +313,12 @@ const owner = () => S.me.owner;
 const byChip = (s) => s.added_by ? `<span class="chip by link"${tint(s.added_by)} data-user="${esc(s.added_by)}">from ${esc(s.added_by)}</span>` : "";
 const view = () => (location.hash.slice(1).split("?")[0] || "create");
 const hashArg = (k) => new URLSearchParams(location.hash.split("?")[1] || "").get(k) || "";
-const navView = () => (["profile", "band", "gig"].includes(view()) ? "party" : view());  // a profile or band lives under Backstage
+const navView = () => (["profile", "band", "gig"].includes(view()) ? "party"  // a profile or band lives under Backstage
+  : SONG_TABS.some(([id]) => id === view()) ? "songs" : view());
 
 function navHTML(cls) {
   const active = S.jobs.filter((j) => j.status === "queued" || j.status === "running").length;
-  return VIEWS.filter(([id]) => owner() || id !== "library").map(([id, label]) =>
+  return VIEWS.map(([id, label]) =>
     `<button class="${cls}${navView() === id ? " on" : ""}" data-go="${id}">${ICON[id]}<span>${label}</span>` +
     (id === "queue" && active ? `<span class="count">${active}</span>` : "") +
     `</button>`).join("");
@@ -332,7 +337,7 @@ function renderNav() {
 }
 document.addEventListener("click", (e) => {
   const go = e.target.closest("[data-go]");
-  if (go) { location.hash = go.dataset.go; }
+  if (go) { location.hash = go.dataset.go === "songs" ? songsView : go.dataset.go; }
 });
 // a tap on a name or an avatar opens that person's profile (before the card it sits on opens anything)
 document.addEventListener("click", (e) => {
@@ -383,12 +388,17 @@ async function refresh() {
 
 let lastPage = "";
 function page(title, sub, body, actions = "") {
-  // the entrance animation plays when the screen changes, not each time the same one is redrawn
+  // the entrance animation plays when the screen changes, not each time the same one is redrawn.
+  // Songs' three screens share one header, "Songs", with their tabs under it (like Backstage and Settings)
+  const songTab = SONG_TABS.some(([id]) => id === view()) && view();
+  if (songTab) { songsView = songTab; title = "Songs"; }
+  const tabs = songTab ? `<div class="tabs" style="margin-bottom:14px">${SONG_TABS.filter(([id]) => owner() || id !== "library").map(([id, l]) =>
+    `<button class="${id === songTab ? "on" : ""}" data-go="${id}">${l}</button>`).join("")}</div>` : "";
   $("#main").classList.toggle("enter", lastPage !== title);
   lastPage = title;
-  $("#main").innerHTML = `<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${body}`;
+  $("#main").innerHTML = `<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${tabs}${body}`;
 }
-const render = () => ((!owner() && view() === "library" ? renderCreate : { create: renderCreate, queue: renderQueue, staging: renderStaging, live: renderLive, party: renderParty, library: renderLibrary, settings: renderSettings, profile: renderProfile, band: renderBand, gig: renderGig }[view()]) || renderCreate)();
+const render = () => ((!owner() && view() === "library" ? renderCreate : { create: renderCreate, queue: renderQueue, songs: renderLive, staging: renderStaging, live: renderLive, party: renderParty, library: renderLibrary, settings: renderSettings, profile: renderProfile, band: renderBand, gig: renderGig }[view()]) || renderCreate)();
 
 // ---------- create ----------
 function namesFromFile(stem) {  // quick guess; the PC looks names up properly while converting
@@ -1303,8 +1313,8 @@ function wireFolder(load) {
 }
 
 function renderLibrary() {
-  page("Library", "Keep your songs tidy and up to date.", `
-    <div class="tabs" style="margin-bottom:14px;flex-wrap:wrap">${[["update", "Update charts"], ["tidy", "Tidy names"], ["dupes", "Duplicates"], ["shelf", "Shelf"]].map(([k, l]) =>
+  page("Tidy", "Keep your songs tidy and up to date.", `
+    <div class="tabs subtabs" style="margin-bottom:14px;flex-wrap:wrap">${[["update", "Update charts"], ["tidy", "Tidy names"], ["dupes", "Duplicates"], ["shelf", "Shelf"]].map(([k, l]) =>
       `<button class="${libTab === k ? "on" : ""}" data-lib="${k}">${l}</button>`).join("")}</div>
     <div id="lib"></div>`);
   $$("[data-lib]").forEach((b) => b.onclick = () => { libTab = b.dataset.lib; renderLibrary(); });
@@ -1602,15 +1612,13 @@ function showMyProfile(p) {
       <div class="faint">Profile ${esc(p.id.slice(0, 8))} · made ${esc(made)}${p.games.length ? ` · plays ${esc(p.games.join(" and "))}` : ""}</div></div>
       <span class="chip">${p.handle ? "@" + esc(p.handle) : "No @handle yet"}</span></div>
     <p class="muted">This is who your RockWizard is to other people's. You'll claim an @handle once the RockWizard hub is running.</p>
-    <label class="field" style="margin-top:14px">People on this app</label>
-    <div class="row wrap" style="gap:6px">${p.people.map((x) => `<span class="chip"${tint(x.name)} title="Profile ${esc(x.id.slice(0, 8))}">${esc(x.name)}${x.me ? " (you)" : ""}</span>`).join("")}</div>
-    <p class="faint">Everyone else here is a local person on this app. When they install RockWizard themselves, they'll bring a profile of their own.</p>
     <label class="field" style="margin-top:14px">Your card</label>
     <div id="mycard"><span class="spinner"></span></div>
-    ${p.local ? `<div class="row wrap" style="gap:8px;margin-top:12px"><button class="btn" id="pbackup">Back up profile</button>
-        <label class="btn">Restore from backup<input type="file" id="prestore" accept=".json,application/json" hidden></label></div>
-      <div class="faint" style="margin-top:6px">The backup holds your profile's secret key. Keep it somewhere safe and don't share it: whoever has it can be you.</div>`
-      : `<p class="faint">Back up your profile from the PC itself.</p>`}`;
+    <details style="margin-top:14px"><summary class="faint" style="cursor:pointer">Back up or restore your profile</summary>
+      ${p.local ? `<div class="faint" style="margin:8px 0">The backup holds your profile's secret key. Keep it somewhere safe and don't share it: whoever has it can be you.</div>
+        <div class="row wrap" style="gap:8px"><button class="btn small" id="pbackup">Back up profile</button>
+        <label class="btn small">Restore from backup<input type="file" id="prestore" accept=".json,application/json" hidden></label></div>`
+        : `<p class="faint">Back up your profile from the PC itself.</p>`}</details>`;
   api("/api/mycard").then(showMyCard).catch((e) => { const box = $("#mycard"); if (box) box.innerHTML = `<span class="chip red">${esc(e.message)}</span>`; });
   const bk = $("#pbackup");
   if (bk) bk.onclick = async () => {
@@ -1654,40 +1662,49 @@ function showMyCard(c) {
   };
 }
 
-// Guests: other people's RockWizards, added from the card file they hand you (chc/guests.py).
-function showGuests(list) {
-  const box = $("#guestcard"); if (!box) return;
-  const parts = (g) => [["songs", "song"], ["scores", "score"], ["favourites", "favourite"], ["bands", "band"]]
-    .filter(([k]) => g.counts[k]).map(([k, w]) => `${g.counts[k]} ${w}${g.counts[k] === 1 ? "" : "s"}`).join(" · ");
-  box.innerHTML = `<h2>Guests</h2>
-    <p class="muted" style="margin-top:0">People with a RockWizard of their own. Add one from the card file they send you (they make it in Settings &rarr; Your profile &rarr; Save card file). Their songs and scores from home show on their profile page and never count on your boards.</p>
-    ${list.length ? list.map((g) => `<div class="item">${avatar(g.name, "", "", true)}<div class="grow"><b>${esc(g.name)}</b>${g.handle ? ` <span class="faint">@${esc(g.handle)}</span>` : ""}
-        <div class="faint">${esc(parts(g) || "Shares only who they are")}${g.games.length ? ` · plays ${esc(g.games.join(" and "))}` : ""} · card from ${esc(new Date(g.made * 1000).toLocaleDateString())}${g.here ? " · also has a phone here" : ""}</div></div>
-        <button class="btn small" data-guestrm="${esc(g.id)}" data-guestname="${esc(g.name)}">Remove</button></div>`).join("")
-      : `<div class="empty">No guests yet.</div>`}
-    <div class="row wrap" style="gap:8px;margin-top:12px"><label class="btn">Add a guest from a card file<input type="file" id="guestadd" accept=".json,application/json" hidden></label></div>`;
-  $$("[data-guestrm]", box).forEach((b) => b.onclick = async () => {
-    if (!confirm(`Remove ${b.dataset.guestname}'s card? Their songs and scores from home go away here; anything they did on your RockWizard stays.`)) return;
-    try { showGuests(await api(`/api/guests/${b.dataset.guestrm}`, { method: "DELETE" })); await loadPeople(); toast("Removed"); }
-    catch (e) { toast(e.message); }
-  });
-  const inp = $("#guestadd");
-  inp.onchange = async () => {
-    const f = inp.files[0]; inp.value = ""; if (!f) return;
-    let c;
-    try { c = JSON.parse(await f.text()); } catch (e) { toast("That file isn't a RockWizard profile card"); return; }
-    const add = (same) => post("/api/guests", { card: c, same });
-    let r;
-    try { r = await add(false); }
-    catch (e) {
-      if (!/Same person\?/.test(e.message)) { toast(e.message); return; }
-      if (!confirm(e.message)) return;
-      try { r = await add(true); } catch (e2) { toast(e2.message); return; }
-    }
-    showGuests(r.guests); await loadPeople();
-    toast(r.updated ? `${r.name}'s card is up to date` : `${r.name} is a guest now`);
-  };
+// Guests: someone's own RockWizard, added from the card file they send you (chc/guests.py).
+// You pick who they are here first, so someone whose phone was here already isn't here twice.
+async function addGuestFromFile(f) {
+  let c;
+  try { c = JSON.parse(await f.text()); } catch (e) { c = null; }
+  if (!c || typeof c.name !== "string" || !c.id) { toast("That file isn't a RockWizard profile card"); return false; }
+  const [list] = await Promise.all([api("/api/guests"), loadPeople()]);
+  const old = list.find((g) => g.id === c.id);
+  let as = old ? old.name : null;
+  if (!old) {
+    const carded = new Set(list.map((g) => pkey(g.name)));
+    as = await askWhoIs(c.name, S.peopleList.filter((p) => !p.me && !carded.has(pkey(p.name))));
+    if (as === null) return false;
+  }
+  try {
+    const r = await post("/api/guests", { card: c, as });
+    await loadPeople();
+    toast(r.updated ? `${r.name}'s card is up to date` : `${r.name}'s card is added`);
+    return true;
+  } catch (e) { toast(e.message); return false; }
 }
+function askWhoIs(cardName, people) {
+  return new Promise((done) => {
+    const match = people.find((p) => pkey(p.name) === pkey(cardName));
+    const scrim = document.createElement("div"); scrim.className = "scrim pop";
+    const m = document.createElement("div"); m.className = "modal card pop";
+    const opt = (value, on, inner) => `<label class="item check" style="padding:6px 0"><input type="radio" name="whois" value="${esc(value)}" ${on ? "checked" : ""}>${inner}</label>`;
+    m.innerHTML = `<h2 style="margin-top:0">Who is ${esc(cardName)}?</h2>
+      <p class="muted" style="margin-top:0">If they've used your RockWizard on their phone, pick them so they aren't here twice. They keep the name you know them by.</p>
+      <div style="max-height:50vh;overflow:auto">${people.map((p) => opt(p.name, p === match, `${avatar(p.name, p.color, "", false)}<div class="grow"><b>${esc(p.name)}</b><div class="faint">${p.last ? `Last here ${since(p.last)}` : "Has a phone here"}</div></div>`)).join("")}
+        ${opt("", !match, `<div class="grow"><b>Someone new</b><div class="faint">Adds ${esc(cardName)} as a new person</div></div>`)}</div>
+      <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px"><button class="btn" id="wino">Cancel</button><button class="btn primary" id="wiok">Add card</button></div>`;
+    document.body.append(scrim, m);
+    const finish = (v) => { scrim.remove(); m.remove(); done(v); };
+    $("#wino", m).onclick = () => finish(null); scrim.onclick = () => finish(null);
+    $("#wiok", m).onclick = () => finish(($("input[name=whois]:checked", m) || {}).value ?? "");
+  });
+}
+
+// Settings in four tabs; each card says which with data-stab, and the others are hidden
+const SETTINGS_TABS = [["you", "You"], ["games", "Games"], ["pc", "Phones & PC"], ["advanced", "Advanced"]];
+let settingsTab = "you";
+const showSettingsTab = () => { $("#main").dataset.stabon = settingsTab; };
 
 async function renderSettings() {
   if (!owner()) {
@@ -1701,35 +1718,37 @@ async function renderSettings() {
   const field = (id, label, hint, kind = "folder") => `<div style="margin-top:14px"><label class="field">${label}</label>
     <div class="row"><input id="${id}" value="${esc(st[id] || "")}" class="grow">${desk() && kind ? `<button class="btn" data-pick="${id}" data-kind="${kind}">Browse</button>` : ""}</div>
     ${hint ? `<div class="faint" style="margin-top:4px">${hint}</div>` : ""}</div>`;
-  page("Settings", "", `${alertsCard()}
-    <div class="card" id="myprof"><h2>Your profile</h2><div class="empty"><span class="spinner"></span></div></div>
-    <div class="card" id="guestcard"><h2>Guests</h2><div class="empty"><span class="spinner"></span></div></div>
-    <div class="card"><h2>Folders and programs</h2>
+  page("Settings", "", `<div class="tabs" style="margin-bottom:14px">${SETTINGS_TABS.map(([k, l]) =>
+      `<button class="${settingsTab === k ? "on" : ""}" data-stabgo="${k}">${l}</button>`).join("")}</div>
+    <div data-stab="pc">${alertsCard()}</div>
+    <div class="card" id="myprof" data-stab="you"><h2>Your profile</h2><div class="empty"><span class="spinner"></span></div></div>
+    <div class="card" data-stab="games"><h2>Folders and programs</h2>
       ${field("songs_dir", "Staging folder", "New charts are saved here for review first.")}
       ${field("live_dir", "Live folder", "Where published songs go (your Quickplay folder, which Syncthing sends to the Deck).")}
       ${field("charter", "Charter name", "Written into each song.", "")}
       ${field("yarg_exe", "YARG", "YARG.exe, for Play in YARG.", "file")}
       ${field("moonscraper_exe", "Moonscraper", "Moonscraper Chart Editor.exe, for Open in Moonscraper.", "file")}
       <button class="btn primary" id="save" style="margin-top:16px">Save</button></div>
-    <div class="card"><h2>Learned from your ratings</h2><p class="faint" style="margin-top:0">New charts adjust once two charts agree. A new model starts fresh.</p><div id="learned"><span class="spinner"></span></div></div>
-    <details class="card fold" id="boardcard"><summary><h2>Model scoreboard</h2></summary>
+    <div class="card" data-stab="advanced"><h2>Learned from your ratings</h2><p class="faint" style="margin-top:0">New charts adjust once two charts agree. A new model starts fresh.</p><div id="learned"><span class="spinner"></span></div></div>
+    <details class="card fold" id="boardcard" data-stab="advanced"><summary><h2>Model scoreboard</h2></summary>
       <p class="faint">Every model trained so far, scored on songs it never saw. The best in each column is highlighted.</p>
       <div id="board"><span class="spinner"></span></div></details>
-    <div class="card" id="phone"><h2>Use RockWizard on your phone</h2><div class="empty"><span class="spinner"></span></div></div>
-    <div class="card"><h2>Steam Deck sync</h2><div id="syncbox" class="muted"></div></div>
-    <div class="card"><h2>YARG scores</h2>
+    <div class="card" id="phone" data-stab="pc"><h2>Use RockWizard on your phone</h2><div class="empty"><span class="spinner"></span></div></div>
+    <div class="card" data-stab="games"><h2>Steam Deck sync</h2><div id="syncbox" class="muted"></div></div>
+    <div class="card" data-stab="games"><h2>YARG scores</h2>
       <p class="muted" style="margin-top:0">YARG's own scores land on the Scores page by themselves: new bests show up within a couple of minutes. Link each YARG profile to someone here; a profile with the same name as someone is theirs until you change it. Every YARG install (release, nightly, the Deck's) has its own profiles.</p>
       <div id="gsprof"><span class="spinner"></span></div>
       <div id="gsbox" class="faint" style="margin-top:12px"></div>
       ${field("deck_scores", "Steam Deck scores folder", "A folder Syncthing brings over from the Deck with YARG's scores.db in it. YARG's score files on this PC are read without it.")}
       <div class="row wrap" style="gap:8px;margin-top:12px"><button class="btn" id="gssave">Save folder</button><button class="btn" id="gsimport">Import now</button></div></div>
-    <div class="card"><h2>YouTube downloader</h2><p class="muted" style="margin-top:0">YouTube changes often and older downloader versions stop working. If searching or downloading fails, update it.</p>
+    <div class="card" data-stab="advanced"><h2>YouTube downloader</h2><p class="muted" style="margin-top:0">YouTube changes often and older downloader versions stop working. If searching or downloading fails, update it.</p>
       <button class="btn" id="dl">Update downloader</button> <span id="dlmsg" class="faint"></span></div>
-    <div class="card"><h2>Advanced</h2>
+    <div class="card" data-stab="advanced"><h2>Error function</h2>
       <label class="item check" style="border:0;padding:0"><input type="checkbox" id="erroff" ${st.error_off ? "checked" : ""}>
         <div class="grow">Turn off error function<div class="faint">Skips the extra error checks when a song is added.</div></div></label></div>`);
+  $$("[data-stabgo]").forEach((b) => b.onclick = () => { settingsTab = b.dataset.stabgo; $$("[data-stabgo]").forEach((x) => x.classList.toggle("on", x === b)); showSettingsTab(); });
+  showSettingsTab();
   api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Your profile</h2><p class="chip red">${esc(e.message)}</p>`; });
-  api("/api/guests").then(showGuests).catch((e) => { const box = $("#guestcard"); if (box) box.innerHTML = `<h2>Guests</h2><p class="chip red">${esc(e.message)}</p>`; });
   $("#erroff").onchange = async (e) => {
     try { S.settings = await post("/api/settings", { error_off: e.target.checked }); toast("Saved"); }
     catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
@@ -1789,20 +1808,7 @@ async function renderSettings() {
        <div style="margin-top:10px"><button class="btn small" id="rescan">Sync now</button></div>`;
   const rs = $("#rescan"); if (rs) rs.onclick = async () => { try { await post("/api/sync/rescan"); toast("Syncthing is checking for changes"); } catch (e) { toast(e.message); } };
   const devs = await api("/api/devices");
-  const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 2 ? "now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
-  $("#phone").insertAdjacentHTML("afterend", `<div class="card"><h2>Devices</h2>
-    <p class="muted" style="margin-top:0">Phones and browsers that have opened RockWizard. Yours can do everything; friends can add songs, look and listen, and their songs are marked with their name.</p>
-    ${devs.length ? devs.map((d) => `<div class="item"><div class="grow"><b>${esc(d.name || "No name yet")}</b>${d.this ? ` <span class="faint">(this one)</span>` : ""}
-        <div class="faint">${esc(d.kind)} · last seen ${ago(d.last)}</div></div>
-        <label class="row faint" style="gap:6px;white-space:nowrap"><input type="checkbox" data-mine="${d.id}" ${d.owner ? "checked" : ""}> Mine</label>
-        <button class="btn small" data-forget="${d.id}">Forget</button></div>`).join("")
-      : `<div class="empty">No phones yet. Scan the code in Backstage &rarr; Invite.</div>`}</div>`);
-  $$("[data-mine]").forEach((c) => c.onchange = async () => { await post(`/api/devices/${c.dataset.mine}`, { owner: c.checked }); toast(c.checked ? "Marked as yours" : "Now treated as a friend's device"); });
-  $$("[data-forget]").forEach((b) => b.onclick = async () => {
-    if (!confirm("Forget this device? It stays connected, but asks for a name again next time.")) return;
-    await api(`/api/devices/${b.dataset.forget}`, { method: "DELETE" }); renderSettings();
-  });
-  $("#phone").insertAdjacentHTML("beforebegin", `<div class="card"><h2>This PC</h2>
+  $("#phone").insertAdjacentHTML("beforebegin", `<div class="card" data-stab="pc"><h2>This PC</h2>
     <div class="row wrap" style="gap:12px"><div class="grow muted">Put the PC to sleep from here or from your phone.
       RockWizard${S.settings.public_url ? " and " + esc(S.settings.public_url.replace(/^https?:\/\//, "")) : ""} stay offline until it wakes.</div>
       <button class="btn" id="pcsleep">Put PC to sleep</button></div></div>`);
@@ -1817,7 +1823,7 @@ async function renderSettings() {
     if (r && r.sleeping) toast("Going to sleep. Good night!");
   };
   if (desk()) {
-    $("#phone").insertAdjacentHTML("beforebegin", `<div class="card"><h2>Server</h2>
+    $("#phone").insertAdjacentHTML("beforebegin", `<div class="card" data-stab="pc"><h2>Server</h2>
       <div class="row wrap" style="gap:12px"><div class="grow"><span class="chip green">Running</span>
         <span class="muted" style="margin-left:6px">RockWizard's background server, which also lets your phone connect.</span></div>
         <button class="btn" id="stopsrv">Stop server</button></div></div>`);
@@ -1831,7 +1837,7 @@ async function renderSettings() {
   }
   if (local) {
   const su = await api("/api/startup");
-  $("#phone").insertAdjacentHTML("beforebegin", `<div class="card"><h2>Start with Windows</h2>
+  $("#phone").insertAdjacentHTML("beforebegin", `<div class="card" data-stab="pc"><h2>Start with Windows</h2>
     <label class="item check" style="border:0;padding:0"><input type="checkbox" id="startup" ${su.enabled ? "checked" : ""}>
       <div class="grow">Run RockWizard in the background when you sign in<div class="faint">So your phone can always reach it while the PC is on. No window opens; the desktop app uses the same server.</div></div></label></div>`);
   $("#startup").onchange = async (e) => {
@@ -1839,11 +1845,19 @@ async function renderSettings() {
     catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
   };
   }
-  const p = await api("/api/pairing");
+  const p = await api("/api/pairing"), unnamed = devs.filter((d) => !d.name);
   $("#phone").innerHTML = `<h2>Phones</h2>
     <p style="margin-top:0">To bring a phone in, open <a href="#party" id="toinvite">Backstage &rarr; Invite</a> and scan the code. ${p.public ? `RockWizard is online at <b>${esc(p.public.replace(/^https?:\/\//, ""))}</b>, so the code works anywhere.` : "At home this works over Wi-Fi; away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both."}</p>
     ${p.urls.length ? "" : `<p class="faint">No network address found for this PC right now.</p>`}
+    <p class="faint">${plural(devs.length, "phone")} paired. Each one is on its person's page in Backstage &rarr; People, with Forget there.</p>
+    ${unnamed.length ? `<label class="field">Not named yet</label>${unnamed.map((d) => `<div class="item"><div class="grow"><b>${esc(d.kind)}</b><div class="faint">last seen ${since(d.last)}</div></div>
+      <button class="btn small" data-forget="${d.id}">Forget</button></div>`).join("")}` : ""}
     ${local ? `<button class="btn small" id="newkey">New pairing key (unpairs every phone)</button>` : ""}`;
+  showSettingsTab();
+  $$("[data-forget]").forEach((b) => b.onclick = async () => {
+    if (!confirm("Forget this phone? It stays connected, but asks for a name again next time.")) return;
+    await api(`/api/devices/${b.dataset.forget}`, { method: "DELETE" }); renderSettings();
+  });
   $("#toinvite").onclick = () => { partyTab = "invite"; };
   if (local) $("#newkey").onclick = async () => { if (confirm("Make a new key? Phones paired before will need to scan again.")) { await post("/api/pairing/reset"); renderSettings(); } };
 }
@@ -1982,9 +1996,11 @@ async function peopleHTML() {
   const [, f] = await Promise.all([loadPeople(), api("/api/fame")]);
   const list = S.peopleList || [], shamed = list.filter((p) => p.shame.gate).sort((a, b) => b.shame.gate - a.shame.gate);
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  return `${fameHTML(f)}
+  return `${owner() ? `<div class="row spread wrap" style="gap:10px;margin-bottom:12px"><span class="faint">Tap someone for their page, phones and card.</span>
+      <label class="btn small" title="Someone with a RockWizard of their own sent you their card file">+ Add a card<input type="file" id="cardadd" accept=".json,application/json" hidden></label></div>` : ""}
+    ${fameHTML(f)}
     <div class="people">${list.map((p) => `<div class="card person link" data-user="${esc(p.name)}">${avatar(p.name, p.color, "big" + (p.online ? " on" : ""), false)}
-      <div class="grow" style="min-width:0"><div class="ellipsis"><b>${esc(p.name)}</b>${p.me ? ` <span class="faint">(you)</span>` : ""}${p.owner ? ` <span class="chip accent">Host</span>` : ""}</div>
+      <div class="grow" style="min-width:0"><div class="ellipsis"><b>${esc(p.name)}</b>${p.me ? ` <span class="faint">(you)</span>` : ""}${p.owner ? ` <span class="chip accent">Host</span>` : ""}${p.guest ? ` <span class="chip" title="Has a RockWizard of their own">Guest</span>` : ""}</div>
         ${crownsHTML(p.crowns)}
         <div class="faint">${p.online ? "Here now" : p.last ? `Last here ${since(p.last)}` : "Not seen yet"}</div>
         <div style="margin-top:6px">${plural(p.added, "song")} added${p.hearts ? ` · ${plural(p.hearts, "favourite")}` : ""}</div>
@@ -1994,7 +2010,10 @@ async function peopleHTML() {
       ${shamed.map((p, i) => `<div class="item">${avatar(p.name, p.color)}<div class="grow"><b>${esc(p.name)}</b>${i ? "" : ` <span class="chip yellow">Most stopped</span>`}
         <div class="faint">Stopped ${plural(p.shame.gate, "time")} · failed the quiz ${p.shame.fail} · too slow ${p.shame.timeout} · got through ${p.shame.pass}</div></div></div>`).join("")}</div>` : ""}`;
 }
-function wirePeople(body) { /* the cards are links (data-user); nothing else to wire */ }
+function wirePeople(body) {  // the person cards are links (data-user)
+  const inp = $("#cardadd", body);
+  if (inp) inp.onchange = async () => { const f = inp.files[0]; inp.value = ""; if (f && await addGuestFromFile(f)) renderParty(true); };
+}
 
 // ---------- Wall of Fame: the best average on each instrument ----------
 const CROWN = `<svg class="crown" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18L2 7l5.5 4.5L12 4l4.5 7.5L22 7l-1 11z" fill="#facc15" stroke="#b45309" stroke-width="1.2" stroke-linejoin="round"/><rect x="3" y="19" width="18" height="2.5" rx="1" fill="#facc15"/></svg>`;
@@ -2512,7 +2531,9 @@ async function renderProfile() {
         <div class="tabs">${[["all", `All ${p.songs.length}`], ["quickplay", `Quickplay ${n("quickplay")}`], ["staging", `Staging ${n("staging")}`]].map(([k, l]) =>
           `<button class="${prof.where === k ? "on" : ""}" data-pw="${k}">${l}</button>`).join("")}</div></div>
       <input id="profq" type="search" placeholder="Search ${esc(p.name)}'s songs" value="${esc(prof.q)}" style="width:100%;margin:8px 0 4px">
-      <div id="profsongs"></div></div>`, `<button class="btn small" data-go="party">&larr; Backstage</button>`);
+      <div id="profsongs"></div></div>
+    ${owner() ? `<div class="card" id="profconn"><h2>Phones and card</h2><span class="spinner"></span></div>` : ""}`, `<button class="btn small" data-go="party">&larr; Backstage</button>`);
+  if (owner()) personLinks(p.name, p.me).catch((e) => { const b = $("#profconn"); if (b) b.innerHTML = `<h2>Phones and card</h2><span class="chip red">${esc(e.message)}</span>`; });
   const draw = () => {
     const q = prof.q.toLowerCase().trim();
     const songs = p.songs.filter((s) => (prof.where === "all" || s.where === prof.where) && (!q || `${s.title} ${s.artist} ${s.name}`.toLowerCase().includes(q)));
@@ -2561,6 +2582,46 @@ async function renderProfile() {
     try { S.me = await post("/api/me", { color: b.dataset.color }); await loadPeople(); toast("Colour saved"); renderProfile(); } catch (e) { toast(e.message); }
   });
   const tb = $("#tobands"); if (tb) tb.onclick = () => { partyTab = "bands"; };
+}
+
+// A person's phones on this app and the card from their own RockWizard, on their page (owner only):
+// one place for each person, so nobody is in a phones list and a guests list twice.
+async function personLinks(name, me) {
+  const [devs, gs] = await Promise.all([api("/api/devices"), api("/api/guests")]);
+  const box = $("#profconn"); if (!box || pkey(hashArg("name")) !== pkey(name)) return;
+  const ago = (t) => t ? `last seen ${since(t)}` : "not seen yet";
+  const phones = devs.filter((d) => pkey(d.name || "") === pkey(name));
+  const g = gs.find((x) => pkey(x.name) === pkey(name));
+  const counts = g ? [["songs", "song"], ["scores", "score"], ["favourites", "favourite"], ["bands", "band"]]
+    .filter(([k]) => g.counts[k]).map(([k, w]) => plural(g.counts[k], w)).join(" · ") : "";
+  box.innerHTML = `<h2>Phones and card</h2>
+    <label class="field">Phones</label>
+    ${phones.length ? phones.map((d) => `<div class="item"><div class="grow"><b>${esc(d.kind || "Device")}</b>${d.this ? ` <span class="faint">(this one)</span>` : ""}
+        <div class="faint">${esc(ago(d.last))}</div></div>
+        <label class="row faint" style="gap:6px;white-space:nowrap" title="Your own devices can do everything here"><input type="checkbox" data-mine="${d.id}" ${d.owner ? "checked" : ""}> Yours</label>
+        <button class="btn small" data-forget="${d.id}">Forget</button></div>`).join("")
+      : `<div class="faint">${me ? "No phones of yours here." : `No phone of ${esc(name)}'s is here. Invite one in Backstage &rarr; Invite.`}</div>`}
+    ${me ? "" : `<label class="field" style="margin-top:14px">Card from their own RockWizard</label>
+    ${g ? `<div class="item"><div class="grow"><b>${esc(g.card_name)}</b>${g.handle ? ` <span class="faint">@${esc(g.handle)}</span>` : ""}
+        <div class="faint">${esc(counts || "Shares only who they are")}${g.games.length ? ` · plays ${esc(g.games.join(" and "))}` : ""} · card from ${esc(new Date(g.made * 1000).toLocaleDateString())}</div></div>
+        <label class="btn small">Update<input type="file" data-cardfile accept=".json,application/json" hidden></label>
+        <button class="btn small" id="cardrm">Remove</button></div>`
+      : `<div class="faint">No card yet. When ${esc(name)} has a RockWizard of their own, add the card file they send you in Backstage &rarr; People &rarr; Add a card.</div>`}`}`;
+  $$("[data-mine]", box).forEach((c) => c.onchange = async () => {
+    try { await post(`/api/devices/${c.dataset.mine}`, { owner: c.checked }); toast(c.checked ? "Marked as yours" : "Now treated as a friend's device"); }
+    catch (e) { c.checked = !c.checked; toast(e.message); }
+  });
+  $$("[data-forget]", box).forEach((b) => b.onclick = async () => {
+    if (!confirm("Forget this phone? It stays connected, but asks for a name again next time.")) return;
+    try { await api(`/api/devices/${b.dataset.forget}`, { method: "DELETE" }); await loadPeople(); personLinks(name, me); } catch (e) { toast(e.message); }
+  });
+  const up = $("[data-cardfile]", box);
+  if (up) up.onchange = async () => { const f = up.files[0]; up.value = ""; if (f && await addGuestFromFile(f)) renderProfile(); };
+  const rm = $("#cardrm", box);
+  if (rm) rm.onclick = async () => {
+    if (!confirm(`Remove ${name}'s card? Their songs and scores from home go away here; anything they did on your RockWizard stays.`)) return;
+    try { await api(`/api/guests/${g.id}`, { method: "DELETE" }); await loadPeople(); toast("Card removed"); renderProfile(); } catch (e) { toast(e.message); }
+  };
 }
 
 // ---------- scores: your best percentage per song, instrument and difficulty ----------

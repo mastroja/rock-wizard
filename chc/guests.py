@@ -4,6 +4,8 @@ For now a card arrives as a file someone handed over; later the hub brings it an
 Each guest's card is kept in ~/.rockwizard_guests/<profile id>.json. On this app a guest is a
 person like any other (social.claim_person gives them the card's profile id), so their colour,
 avatar and photo work everywhere; the card adds what they did on their own RockWizard ("home").
+A card belongs to one person here (here_as), picked when it's added: often someone whose phone was
+here first, under the name you know them by (AJ), whatever their card says (Alex). No duplicates.
 
 A card is someone else's file, so everything in it is checked and trimmed before it's kept.
 """
@@ -91,11 +93,18 @@ def _file(pid: str) -> Path:
     return DIR / f"{pid}.json"
 
 
-def save(c: dict) -> dict:
-    """Keep a checked card; returns its record ({card, added, updated})."""
+def here_name(rec: dict) -> str:
+    """Who this guest is on this app: the person their card was added to (AJ, say, whose phone was
+    here first), which can differ from the name on their card (Alex)."""
+    return rec.get("here_as") or rec["card"]["name"]
+
+
+def save(c: dict, here_as: str) -> dict:
+    """Keep a checked card for the person `here_as` on this app; returns its record
+    ({card, here_as, added, updated})."""
     with _lock:
         old = get(c["id"])
-        rec = {"card": c, "added": old["added"] if old else time.time(), "updated": time.time()}
+        rec = {"card": c, "here_as": here_as, "added": old["added"] if old else time.time(), "updated": time.time()}
         DIR.mkdir(parents=True, exist_ok=True)
         tmp = _file(c["id"]).with_suffix(".part")
         tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
@@ -118,7 +127,7 @@ def all_guests() -> list[dict]:
         rec = get(f.stem)
         if rec:
             out.append(rec)
-    return sorted(out, key=lambda r: r["card"]["name"].lower())
+    return sorted(out, key=lambda r: here_name(r).lower())
 
 
 def remove(pid: str) -> dict | None:
