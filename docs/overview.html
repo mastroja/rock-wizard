@@ -119,6 +119,7 @@ dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; text-alig
 .road li span { color: var(--mute); font-size: 14.5px; display: block; }
 .road em { font-style: normal; font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--s2); color: var(--mute); white-space: nowrap; }
 .road li.now { border-color: var(--violet); } .road li.now em { background: var(--violet); color: #fff; }
+.road li.done em { background: rgba(53, 208, 139, .14); color: var(--good); }
 @media (max-width: 560px) { .road li { grid-template-columns: minmax(0, 1fr); } .road em { justify-self: start; } }
 .flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; counter-reset: s; }
 @media (max-width: 900px) { .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -156,7 +157,7 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
 </header>
 
 <nav aria-label="Sections">
-  <a href="#now">Running now</a><a href="#models">Models</a><a href="#next">What's next</a><a href="#tried">Tried</a><a href="#data">Training data</a><a href="#app">The app</a>
+  <a href="#now">Running now</a><a href="#models">Models</a><a href="#next">What's next</a><a href="#tried">Tried</a><a href="#data">Training data</a><a href="#app">The app</a><a href="#everyone">For everyone</a>
 </nav>
 
 <section id="now">
@@ -305,6 +306,31 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
       <li><b>Top performances</b> per instrument and difficulty</li>
     </ul></div>
   </div>
+</section>
+
+<section id="everyone">
+  <div>
+    <h2>RockWizard for everyone</h2>
+    <p class="mute" style="margin-top:8px">A separate track from training: anyone can run RockWizard for their own YARG or Clone Hero, and friends' RockWizards can link up. Charting always stays on each person's own PC. The full plan is in <a href="https://claude.ai/artifact/JQYyK6ABGCcVBUQTHYzDi3" style="color:var(--pink)">the write-up</a>.</p>
+  </div>
+  <div class="card"><h3 style="margin-bottom:10px">Three words</h3>
+    <ul class="list">
+      <li><b>Profile</b><span>Who a RockWizard is. Made on its own PC with a secret key: no passwords, no email.</span></li>
+      <li><b>Card</b><span>The part of a profile other people see: name, look, games, plus the songs, scores, favourites and bands its owner switches on.</span></li>
+      <li><b>Guest</b><span>Someone's card on your RockWizard, attached to the person you already know there: Alex's card goes to AJ, never a second Alex. Their scores from home never count on your boards.</span></li>
+    </ul>
+  </div>
+  <ol class="road">
+    <li class="done"><div><b>1. Profiles</b><span>Every RockWizard has its own profile, and everyone on it has an id. Back it up from Settings.</span></div><em>Done</em></li>
+    <li class="done"><div><b>2. Your card</b><span>Pick what it shares in Settings &rarr; You, and save it as a file.</span></div><em>Done</em></li>
+    <li class="done"><div><b>3. Guests from a card file</b><span>Add someone from their card. &ldquo;Who is this?&rdquo; links it to the person already here.</span></div><em>Done</em></li>
+    <li class="done"><div><b>Simpler menus</b><span>Five menu items, Settings in tabs with a Setup guide, and each person's phones and card on their own page.</span></div><em>Done</em></li>
+    <li class="now"><div><b>4. The hub</b><span>Claim an @handle, invite friends with a code, and their cards keep themselves up to date. Built and tested on this PC; going online at hub.rockwizard.org takes one Cloudflare sign-in.</span></div><em>Now</em></li>
+    <li><div><b>5. Installer and first run</b><span>One download that asks YARG or Clone Hero, finds the game and makes your profile.</span></div><em>Next</em></li>
+    <li><div><b>6. Relay and Places</b><span>Phones reach anyone's RockWizard through rockwizard.org, and a Places menu switches between yours and a friend's.</span></div><em>Later</em></li>
+    <li><div><b>7. Chart sharing</b><span>&ldquo;Chart this for me too&rdquo; first, then copying a friend's chart onto your own copy of the song.</span></div><em>Later</em></li>
+  </ol>
+  <p class="small">The hub only keeps cards, @handles and invites: never audio, charts, folders or settings. It runs on Cloudflare's free plan.</p>
 </section>
 
 <footer>Scores come from the training logs (data/v3/run.log and the compare logs); vocals from train.eval_vocals on Dec 14. Run 17's bar comes from train/progress.py, which reads the same logs. Test songs never take part in training or tuning.</footer>

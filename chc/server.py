@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -2492,13 +2492,25 @@ async def guest_add(request: Request):
         raise HTTPException(413, "That file is too big to be a profile card")
     try:
         b = json.loads(raw)
+        if isinstance(b, dict) and b.get("pending"):  # someone who accepted an invite through the hub
+            waiting = hub.state()["pending"].get(str(b["pending"]))
+            if not waiting:
+                raise HTTPException(404, "That person isn't waiting any more")
+            c, photo = guests.read(waiting)
+            return _attach(request, c, photo, str(b.get("as") or ""), "hub")
         c, photo = guests.read(b.get("card") if isinstance(b, dict) else None)
     except ValueError as e:  # guests.read says what's wrong; a file that isn't JSON at all gets the plain answer
         raise HTTPException(400, str(e) if "card" in str(e) else "That isn't a RockWizard profile card")
-    if c["id"] == identity.profile_id():
+    return _attach(request, c, photo, str(b.get("as") or ""), "file")
+
+
+def _attach(request: Request | None, c: dict, photo: bytes | None, chosen: str, via: str) -> dict:
+    """Give a checked card (guests.read) to a person here: `chosen`, or for "" the person who already
+    has it, else someone new under the card's name. Raises HTTPException when that can't be right."""
+    if c["id"] in (identity.profile_id(), identity.get().get("old_id")):
         raise HTTPException(400, "That's your own card")
     old = guests.get(c["id"])
-    chosen = " ".join(str(b.get("as") or "").split())
+    chosen = " ".join(chosen.split())
     name = chosen or (guests.here_name(old) if old else c["name"])
     k = social.key_of(name)
     if k == social.key_of(owner_name()):
@@ -2514,20 +2526,210 @@ async def guest_add(request: Request):
     if old and social.key_of(guests.here_name(old)) != k:  # the card moves to someone else here
         social.claim_person(guests.here_name(old), secrets.token_hex(16))
     social.claim_person(name, c["id"])
-    guests.save(c, name)
+    guests.save(c, name, via)
     _guest_look(name, c, photo)
-    return {"name": name, "updated": bool(old), "guests": guest_list(request)}
+    with hub._lock:  # someone waiting for "Who is this?" isn't waiting any more
+        st = hub.state()
+        if st["pending"].pop(c["id"], None) is not None:
+            hub.save_state(st)
+    return {"name": name, "updated": bool(old), "guests": guest_list(request) if request else []}
 
 
 @app.delete("/api/guests/{pid}")
 def guest_remove(pid: str, request: Request):
     """Take someone's card off this app. Someone who also has a phone here stays, as a local person."""
     require_owner(request)
-    rec = guests.remove(pid)
+    rec = guests.get(pid)
     if not rec:
         raise HTTPException(404, "That guest isn't here")
+    if rec.get("via") == "hub" and cfg.get("hub_on"):
+        try:
+            hub.remove_guest(cfg, pid)
+        except hub.HubError as e:
+            raise HTTPException(502, f"Couldn't take them off on the hub: {e}")
+    guests.remove(pid)
     social.claim_person(guests.here_name(rec), secrets.token_hex(16))
     return guest_list(request)
+
+
+# ---------- the hub (chc.hub, hub/): your card and @handle online, invites, guests' cards ----------
+HUB_EVERY = 300  # seconds between syncs while the hub is on
+_hub_sync_lock = threading.Lock()
+
+
+def hub_sync() -> dict:
+    """Send our card if it changed (or daily), then bring in guests' new and changed cards. Cards
+    for someone already here update; an invite made for someone here links them; anyone else waits
+    for "Who is this?"; guests who left your app on the hub go. Returns hub.state()."""
+    if not cfg.get("hub_on"):
+        return hub.state()
+    with _hub_sync_lock:
+        try:
+            c = my_card()
+            st = hub.state()
+            if hub.card_hash(c) != st["card_hash"] or time.time() - st["published"] > 86400:
+                hub.publish(cfg, c)
+            else:  # who we're a guest of can change without our card changing
+                hub.update(hosts=hub.me(cfg).get("hosts", []))
+            st = hub.state()
+            got = hub.guests(cfg, st["since"])
+            on_hub = {g["id"] for g in got["guests"]}
+            for g in got["guests"]:
+                if "card" not in g:
+                    continue
+                try:
+                    gc, photo = guests.read(g["card"])
+                except ValueError:
+                    continue  # a card this app can't take; the hub checks less than we do
+                if gc["id"] != g["id"]:
+                    continue
+                inv = st["invites"].get(g["code"]) or {}
+                if guests.get(gc["id"]):
+                    try:
+                        _attach(None, gc, photo, "", "hub")
+                    except HTTPException:
+                        pass
+                elif inv.get("for"):
+                    try:
+                        _attach(None, gc, photo, inv["for"], "hub")
+                    except HTTPException:
+                        st = hub.state(); st["pending"][gc["id"]] = g["card"]; hub.save_state(st)
+                else:
+                    st = hub.state(); st["pending"][gc["id"]] = g["card"]; hub.save_state(st)
+            for rec in guests.all_guests():  # they left your app on the hub
+                if rec.get("via") == "hub" and rec["card"]["id"] not in on_hub:
+                    guests.remove(rec["card"]["id"])
+                    social.claim_person(guests.here_name(rec), secrets.token_hex(16))
+            st = hub.state()
+            st["pending"] = {k: v for k, v in st["pending"].items() if k in on_hub}
+            used = {g["code"] for g in got["guests"]}
+            st["invites"] = {k: v for k, v in st["invites"].items() if k not in used and v.get("expires", 0) > time.time()}
+            st.update(since=got["now"], synced=time.time(), error="")
+            hub.save_state(st)
+            return st
+        except hub.HubError as e:
+            return hub.update(error=str(e))
+
+
+def hub_loop() -> None:
+    while True:
+        try:
+            hub_sync()
+        except Exception as e:  # never let the loop die
+            hub.update(error=f"Sync failed: {e}")
+        time.sleep(HUB_EVERY)
+
+
+def _hub_info(request: Request) -> dict:
+    st = hub.state()
+    ident = identity.get()
+    return {"on": bool(cfg.get("hub_on")), "url": hub.url_of(cfg), "handle": ident["handle"],
+            "published": st["published"], "synced": st["synced"], "error": st["error"], "hosts": st["hosts"],
+            "invites": [{"code": k, "for": v.get("for", ""), "expires": v.get("expires", 0),
+                         "link": f"{hub.url_of(cfg)}/i/{k}"} for k, v in st["invites"].items()],
+            "pending": [{"id": k, "name": str(v.get("name", ""))[:40], "handle": str(v.get("handle", ""))[:30],
+                         "counts": {p: len(v.get(p) or []) for p in card.PARTS}} for k, v in st["pending"].items()]}
+
+
+def _hub_call(fn, *a):
+    if not cfg.get("hub_on"):
+        raise HTTPException(400, "Turn on the RockWizard hub first (Settings > You)")
+    try:
+        return fn(cfg, *a)
+    except hub.HubError as e:
+        raise HTTPException(e.status if e.status in (400, 404, 409, 413, 429) else 502, str(e))
+
+
+@app.get("/api/hub")
+def hub_info(request: Request):
+    require_owner(request)
+    return _hub_info(request)
+
+
+@app.post("/api/hub")
+async def hub_set(request: Request):
+    """{on: true} puts your card on the hub and keeps it there; {on: false} stops syncing (your card
+    stays on the hub until you remove it: {remove: true})."""
+    require_owner(request)
+    b = await request.json()
+    if b.get("remove"):
+        _hub_call(hub.leave_hub)
+        identity.set_handle("")
+        cfg["hub_on"] = False
+        save_config(cfg)
+        for rec in guests.all_guests():
+            if rec.get("via") == "hub":
+                guests.remove(rec["card"]["id"])
+                social.claim_person(guests.here_name(rec), secrets.token_hex(16))
+        return _hub_info(request)
+    cfg["hub_on"] = bool(b.get("on"))
+    save_config(cfg)
+    if cfg["hub_on"]:
+        st = hub_sync()
+        if st["error"]:
+            cfg["hub_on"] = False
+            save_config(cfg)
+            raise HTTPException(502, st["error"])
+    return _hub_info(request)
+
+
+@app.post("/api/hub/sync")
+def hub_sync_now(request: Request):
+    require_owner(request)
+    hub_sync()
+    return _hub_info(request)
+
+
+@app.post("/api/hub/handle")
+async def hub_handle(request: Request):
+    require_owner(request)
+    h = str((await request.json()).get("handle") or "")
+    r = _hub_call(hub.claim, h)
+    identity.set_handle(r.get("handle", ""))
+    hub_sync()  # the card carries the handle
+    return _hub_info(request)
+
+
+@app.post("/api/hub/invite")
+async def hub_invite(request: Request):
+    """A code someone types into their own RockWizard to become a guest here. {for: name} makes it
+    for someone already here (AJ): their card then goes to them with no question."""
+    require_owner(request)
+    for_name = " ".join(str((await request.json()).get("for") or "").split())
+    if for_name and social.key_of(for_name) not in {social.key_of(n) for n in _people_names()}:
+        raise HTTPException(400, f"Nobody called {for_name} is here")
+    if for_name and social.key_of(for_name) == social.key_of(owner_name()):
+        raise HTTPException(400, "That's you")
+    inv = _hub_call(hub.invite, for_name)
+    return inv | {"for": for_name}
+
+
+@app.delete("/api/hub/invite/{code}")
+def hub_invite_cancel(code: str, request: Request):
+    require_owner(request)
+    _hub_call(hub.cancel_invite, code)
+    return _hub_info(request)
+
+
+@app.post("/api/hub/join")
+async def hub_join(request: Request):
+    """Someone's invite code: {code} says whose RockWizard it is; {code, accept: true} joins it, so
+    they get your card from now on."""
+    require_owner(request)
+    b = await request.json()
+    if b.get("accept"):
+        hub_sync()  # they get the card as it is now
+        r = _hub_call(hub.accept, str(b.get("code") or ""))
+        return r | {"hub": _hub_info(request)}
+    return _hub_call(hub.preview, str(b.get("code") or ""))
+
+
+@app.post("/api/hub/leave")
+async def hub_leave_host(request: Request):
+    """Stop being a guest on someone's RockWizard: {id} of theirs."""
+    require_owner(request)
+    _hub_call(hub.leave_host, str((await request.json()).get("id") or ""))
+    return _hub_info(request)
 
 
 def _yarg_person(profile_id: str, player: str, people: list[str]) -> str | None:
@@ -2949,6 +3151,7 @@ def serve(host="0.0.0.0", port=PORT):
     import uvicorn
     _uvicorn = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
     threading.Thread(target=game_scores_watch, daemon=True).start()  # only in the real server, not on import
+    threading.Thread(target=hub_loop, daemon=True).start()
     _uvicorn.run()
 
 

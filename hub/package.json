@@ -1,0 +1,12 @@
+{
+  "name": "rockwizard-hub",
+  "private": true,
+  "description": "RockWizard hub: handles, profile cards, invites and guests (Cloudflare Worker + D1)",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply rockwizard-hub --local && wrangler dev --port 8787",
+    "deploy": "wrangler d1 migrations apply rockwizard-hub --remote && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.175.0"
+  }
+}

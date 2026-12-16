@@ -1,0 +1,13 @@
+# RockWizard hub: a Cloudflare Worker with a D1 database. See README.md here.
+name = "rockwizard-hub"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rockwizard-hub"
+database_id = "00000000-0000-0000-0000-000000000000"  # set to the id `wrangler d1 create rockwizard-hub` prints
+migrations_dir = "migrations"
+
+# Where it answers once deployed (Cloudflare adds the DNS record itself):
+# routes = [{ pattern = "hub.rockwizard.org", custom_domain = true }]

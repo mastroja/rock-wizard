@@ -396,6 +396,7 @@ function page(title, sub, body, actions = "") {
     `<button class="${id === songTab ? "on" : ""}" data-go="${id}">${l}</button>`).join("")}</div>` : "";
   $("#main").classList.toggle("enter", lastPage !== title);
   lastPage = title;
+  delete $("#main").dataset.stabon;  // Settings sets it again (showSettingsTab)
   $("#main").innerHTML = `<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${tabs}${body}`;
 }
 const render = () => ((!owner() && view() === "library" ? renderCreate : { create: renderCreate, queue: renderQueue, songs: renderLive, staging: renderStaging, live: renderLive, party: renderParty, library: renderLibrary, settings: renderSettings, profile: renderProfile, band: renderBand, gig: renderGig }[view()]) || renderCreate)();
@@ -1611,15 +1612,18 @@ function showMyProfile(p) {
     <div class="item" style="border:0;padding:0"><div class="grow"><b>${esc(p.name)}</b>
       <div class="faint">Profile ${esc(p.id.slice(0, 8))} · made ${esc(made)}${p.games.length ? ` · plays ${esc(p.games.join(" and "))}` : ""}</div></div>
       <span class="chip">${p.handle ? "@" + esc(p.handle) : "No @handle yet"}</span></div>
-    <p class="muted">This is who your RockWizard is to other people's. You'll claim an @handle once the RockWizard hub is running.</p>
+    <p class="muted">This is who your RockWizard is to other people's. Your @handle and card go online through the RockWizard hub, below.</p>
     <label class="field" style="margin-top:14px">Your card</label>
     <div id="mycard"><span class="spinner"></span></div>
+    <label class="field" style="margin-top:14px">RockWizard hub</label>
+    <div id="myhub"><span class="spinner"></span></div>
     <details style="margin-top:14px"><summary class="faint" style="cursor:pointer">Back up or restore your profile</summary>
       ${p.local ? `<div class="faint" style="margin:8px 0">The backup holds your profile's secret key. Keep it somewhere safe and don't share it: whoever has it can be you.</div>
         <div class="row wrap" style="gap:8px"><button class="btn small" id="pbackup">Back up profile</button>
         <label class="btn small">Restore from backup<input type="file" id="prestore" accept=".json,application/json" hidden></label></div>`
         : `<p class="faint">Back up your profile from the PC itself.</p>`}</details>`;
   api("/api/mycard").then(showMyCard).catch((e) => { const box = $("#mycard"); if (box) box.innerHTML = `<span class="chip red">${esc(e.message)}</span>`; });
+  api("/api/hub").then(showMyHub).catch((e) => { const box = $("#myhub"); if (box) box.innerHTML = `<span class="chip red">${esc(e.message)}</span>`; });
   const bk = $("#pbackup");
   if (bk) bk.onclick = async () => {
     const folder = desk() ? await desk().pick_folder() : "";
@@ -1662,8 +1666,107 @@ function showMyCard(c) {
   };
 }
 
+// The hub (chc/hub.py): your card and @handle online, so friends with RockWizard can add you by invite.
+function showMyHub(h) {
+  const box = $("#myhub"); if (!box) return;
+  if (!h.on) {
+    box.innerHTML = `<p class="muted" style="margin-top:0">Put your card on the hub so friends with a RockWizard of their own can be guests here by invite, and their cards come to you by themselves. Only your card goes: never songs, audio, folders or settings.</p>
+      ${h.error ? `<p class="chip red">${esc(h.error)}</p>` : ""}
+      <button class="btn" id="hubon">Use the hub</button>`;
+    $("#hubon", box).onclick = async () => {
+      if (!confirm(`Send your card to the RockWizard hub (${h.url.replace(/^https?:\/\//, "")})? Only people you invite, or whose invite you accept, ever see it.`)) return;
+      try { showMyHub(await post("/api/hub", { on: true })); toast("Your card is on the hub"); } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  const ago = (t) => t ? since(t) : "not yet";
+  box.innerHTML = `<div class="row wrap" style="gap:8px;align-items:center"><span class="chip green">On</span>
+      <span class="faint">Card sent ${esc(ago(h.published))} · checked ${esc(ago(h.synced))}</span>
+      <button class="btn small" id="hubsync">Sync now</button></div>
+    ${h.error ? `<p class="chip red" style="margin-top:8px">${esc(h.error)}</p>` : ""}
+    <div class="row" style="gap:8px;margin-top:10px"><input id="hubhandle" class="grow" maxlength="31" placeholder="@yourname" value="${h.handle ? "@" + esc(h.handle) : ""}">
+      <button class="btn" id="hubclaim">${h.handle ? "Change" : "Claim"}</button></div>
+    <div class="faint" style="margin-top:4px">Your @handle: how friends know it's you. 3 to 30 letters, numbers or _.</div>
+    ${h.hosts.length ? `<label class="field" style="margin-top:12px">You're a guest on</label>${h.hosts.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""}<div class="faint">Their RockWizard gets your card</div></div>
+      <button class="btn small" data-hubleave="${esc(x.id)}" data-hubname="${esc(x.name)}">Leave</button></div>`).join("")}` : ""}
+    ${h.invites.length ? `<label class="field" style="margin-top:12px">Invites waiting</label>${h.invites.map((x) => `<div class="item"><div class="grow"><b style="letter-spacing:2px">${esc(x.code)}</b>${x.for ? ` <span class="faint">for ${esc(x.for)}</span>` : ""}<div class="faint">Until ${esc(new Date(x.expires * 1000).toLocaleDateString())}</div></div>
+      <button class="btn small" data-hubcancel="${esc(x.code)}">Cancel</button></div>`).join("")}` : ""}
+    <details style="margin-top:12px"><summary class="faint" style="cursor:pointer">Stop using the hub</summary>
+      <div class="row wrap" style="gap:8px;margin-top:8px"><button class="btn small" id="huboff">Stop syncing</button><button class="btn small danger" id="hubremove">Remove me from the hub</button></div>
+      <div class="faint" style="margin-top:6px">Stop syncing leaves your last card there. Remove takes your card and @handle off the hub, and ends every guest link both ways.</div></details>`;
+  const again = (p) => p.then(showMyHub).catch((e) => toast(e.message));
+  $("#hubsync", box).onclick = () => again(post("/api/hub/sync", {}));
+  $("#hubclaim", box).onclick = () => again(post("/api/hub/handle", { handle: $("#hubhandle", box).value }).then((r) => { toast(r.handle ? `You're @${r.handle}` : "Handle removed"); return r; }));
+  $("#huboff", box).onclick = () => again(post("/api/hub", { on: false }));
+  $("#hubremove", box).onclick = () => { if (confirm("Remove your card and @handle from the hub? Guests who came through the hub leave your app, and you leave theirs.")) again(post("/api/hub", { remove: true })); };
+  $$("[data-hubleave]", box).forEach((b) => b.onclick = () => { if (confirm(`Leave ${b.dataset.hubname}'s RockWizard? They stop getting your card.`)) again(post("/api/hub/leave", { id: b.dataset.hubleave })); });
+  $$("[data-hubcancel]", box).forEach((b) => b.onclick = () => again(api(`/api/hub/invite/${b.dataset.hubcancel}`, { method: "DELETE" })));
+}
+
+// A small dialog: returns [box, close]
+function dialog(html) {
+  const scrim = document.createElement("div"); scrim.className = "scrim pop";
+  const m = document.createElement("div"); m.className = "modal card pop";
+  m.innerHTML = html;
+  document.body.append(scrim, m);
+  const close = () => { scrim.remove(); m.remove(); };
+  scrim.onclick = close;
+  $$("[data-close]", m).forEach((b) => b.onclick = close);
+  return [m, close];
+}
+
+// An invite code from the hub: for someone already here (AJ), or for anyone ("")
+async function showInvite(forName = "") {
+  let inv;
+  try { inv = await post("/api/hub/invite", { for: forName }); } catch (e) { toast(e.message); return; }
+  const [m] = dialog(`<h2 style="margin-top:0">${forName ? `Invite ${esc(forName)}` : "Invite someone"}</h2>
+    <p class="muted" style="margin-top:0">${forName ? `Send this to ${esc(forName)}. When they enter it in their own RockWizard (Backstage &rarr; People &rarr; Join someone's), their card links to ${esc(forName)} here.` : "Send this to someone with a RockWizard of their own. They enter it in Backstage &rarr; People &rarr; Join someone's, and become a guest here."}</p>
+    <div style="font-size:30px;letter-spacing:5px;font-weight:700;text-align:center;margin:14px 0">${esc(inv.code)}</div>
+    <div class="faint" style="text-align:center;word-break:break-all">${esc(inv.link)}</div>
+    <p class="faint">Works once, for a week.</p>
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" id="invcopy">Copy link</button><button class="btn primary" data-close>Done</button></div>`);
+  $("#invcopy", m).onclick = async () => { try { await navigator.clipboard.writeText(`Join my RockWizard: ${inv.link} (code ${inv.code})`); toast("Copied"); } catch (e) { toast("Couldn't copy: select the link instead"); } };
+}
+
+// Someone else's invite code: see whose it is, then join
+function joinSomeone() {
+  const [m, close] = dialog(`<h2 style="margin-top:0">Join someone's RockWizard</h2>
+    <p class="muted" style="margin-top:0">Enter the invite code they sent you. You'll be a guest on their RockWizard, and they'll get your card from the hub.</p>
+    <input id="joincode" maxlength="20" placeholder="ABCD2345" style="width:100%;font-size:20px;letter-spacing:3px;text-transform:uppercase" autocomplete="off">
+    <div id="joinwho" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="joingo">Next</button></div>`);
+  const inp = $("#joincode", m), go = $("#joingo", m), who = $("#joinwho", m);
+  let ready = null;
+  inp.oninput = () => { ready = null; go.textContent = "Next"; who.innerHTML = ""; };
+  inp.focus();
+  go.onclick = async () => {
+    try {
+      if (!ready) {
+        const r = await post("/api/hub/join", { code: inp.value });
+        ready = inp.value;
+        who.innerHTML = r.already ? `<p>You're already a guest on <b>${esc(r.host.name)}</b>'s RockWizard.</p>`
+          : `<p>Join <b>${esc(r.host.name)}</b>'s RockWizard${r.host.handle ? ` (@${esc(r.host.handle)})` : ""}? They'll see your card: your name, look and what you switched on in Settings &rarr; You.</p>`;
+        go.textContent = r.already ? "Done" : "Join";
+        if (r.already) go.onclick = close;
+        return;
+      }
+      const r = await post("/api/hub/join", { code: ready, accept: true });
+      close(); toast(`You're a guest on ${r.host.name}'s RockWizard`);
+    } catch (e) { toast(e.message); }
+  };
+  inp.onkeydown = (e) => { if (e.key === "Enter") go.onclick(); };
+}
+
 // Guests: someone's own RockWizard, added from the card file they send you (chc/guests.py).
 // You pick who they are here first, so someone whose phone was here already isn't here twice.
+async function placePending(x) {  // someone who accepted a general invite: who are they here?
+  const [list] = await Promise.all([api("/api/guests"), loadPeople()]);
+  const carded = new Set(list.map((g) => pkey(g.name)));
+  const as = await askWhoIs(x.name, S.peopleList.filter((p) => !p.me && !carded.has(pkey(p.name))));
+  if (as === null) return false;
+  try { const r = await post("/api/guests", { pending: x.id, as }); await loadPeople(); toast(`${r.name} is a guest now`); return true; }
+  catch (e) { toast(e.message); return false; }
+}
 async function addGuestFromFile(f) {
   let c;
   try { c = JSON.parse(await f.text()); } catch (e) { c = null; }
@@ -1702,9 +1805,41 @@ function askWhoIs(cardName, people) {
 }
 
 // Settings in four tabs; each card says which with data-stab, and the others are hidden
-const SETTINGS_TABS = [["you", "You"], ["games", "Games"], ["pc", "Phones & PC"], ["advanced", "Advanced"]];
-let settingsTab = "you";
+const SETTINGS_TABS = [["setup", "Setup"], ["you", "You"], ["games", "Games"], ["pc", "Devices"], ["advanced", "Advanced"]];
+let settingsTab = "";  // first visit: Setup until the game and folders are set, then You
 const showSettingsTab = () => { $("#main").dataset.stabon = settingsTab; };
+
+// Setup: what to install and set, in order, with what's done already
+const ext = (href, label) => `<a href="${href}" target="_blank" rel="noopener">${label}</a>`;
+function setupHTML(st) {
+  const game = st.yarg_exe || st.clonehero_exe, folders = st.songs_dir && st.live_dir;
+  const sy = (S.status || {}).sync, synced = sy && sy.state !== "not shared";
+  const chip = (state) => ({ done: `<span class="chip green">Done</span>`, todo: `<span class="chip yellow">To do</span>`,
+    opt: `<span class="chip">Optional</span>`, game: `<span class="chip">In the game</span>` })[state];
+  const step = (n, title, state, text, go) => `<div class="item" style="align-items:flex-start;gap:12px"><span class="setno" style="margin-top:2px">${n}</span>
+    <div class="grow"><div class="row wrap" style="gap:8px;align-items:center"><b>${title}</b>${state}</div><div class="muted" style="margin-top:4px">${text}</div>
+      ${go ? `<button class="btn small" style="margin-top:8px" data-setupgo="${go[0]}">${go[1]}</button>` : ""}</div></div>`;
+  return `<h2>Set up RockWizard</h2>
+    <p class="muted" style="margin-top:0">RockWizard turns songs into charts for YARG or Clone Hero on this PC's graphics card, then your phones and friends join in. Do these once, in order.</p>
+    ${step(1, "Get RockWizard", chip("done"),
+      `You're running it. For another PC: it needs Windows and an NVIDIA graphics card. The code is on ${ext("https://github.com/mastroja/rock-wizard", "GitHub")}: download it, run <b>setup.bat</b> once, then <b>run_app.bat</b>. The trained models aren't on GitHub yet, so copy the <b>models</b> folder from a working PC. A one-click installer is on the way.`)}
+    ${step(2, "Get a game", chip(game ? "done" : "todo"),
+      `Both are free. <b>YARG</b>: get the YARC Launcher from ${ext("https://yarg.in", "yarg.in")} and install YARG with it. <b>Clone Hero</b>: download it from ${ext("https://clonehero.net", "clonehero.net")}. You can use both.`)}
+    ${step(3, "Tell RockWizard where the game is", chip(game ? "done" : "todo"),
+      `In Games &rarr; Folders and programs, pick <b>YARG.exe</b> (inside the YARC Launcher's download folder, under YARG Installs &rarr; &hellip; &rarr; installation) or <b>Clone Hero.exe</b>. RockWizard uses it for Play in YARG and to read your scores.`, ["games", "Open Games"])}
+    ${step(4, "Pick your song folders", chip(folders ? "done" : "todo"),
+      `Also in Folders and programs. <b>Staging</b> is where new charts wait for you to check them. <b>Live</b> is what the game plays (Quickplay): publishing a chart moves it there.`, ["games", "Open Games"])}
+    ${step(5, "Let the game find your songs", chip("game"),
+      `Add your Live folder${st.live_dir ? ` (<b>${esc(st.live_dir)}</b>)` : ""} to the game once. <b>YARG</b>: Settings &rarr; Songs &rarr; add the folder, then scan. <b>Clone Hero</b>: Settings &rarr; General &rarr; Song folders, add it, then Scan songs. Scan again after you publish new songs.`)}
+    ${step(6, "Make it yours", chip("done"),
+      `Your name, colour and avatar, and what your card shares, are in You. Make an avatar from your own page in Backstage.`, ["you", "Open You"])}
+    ${step(7, "Bring in phones", chip("opt"),
+      `Scan the code in Backstage &rarr; Invite with a phone to add songs, vote and keep score from the couch. Paired phones are listed on each person's page.`, ["pc", "Open Devices"])}
+    ${step(8, "Sync to a Steam Deck", synced ? chip("done") : chip("opt"),
+      `Install ${ext("https://syncthing.net", "Syncthing")} on this PC and the Deck, and share the Live folder between them. Songs you publish land on the Deck by themselves.`, ["games", "Open Games"])}
+    ${step(9, "Friends with their own RockWizard", `<span id="setuphub">${chip("opt")}</span>`,
+      `Turn on the RockWizard hub in You, claim an @handle, then invite them from Backstage &rarr; People. Their songs and scores from home show on their page here.`, ["you", "Open You"])}`;
+}
 
 async function renderSettings() {
   if (!owner()) {
@@ -1718,15 +1853,18 @@ async function renderSettings() {
   const field = (id, label, hint, kind = "folder") => `<div style="margin-top:14px"><label class="field">${label}</label>
     <div class="row"><input id="${id}" value="${esc(st[id] || "")}" class="grow">${desk() && kind ? `<button class="btn" data-pick="${id}" data-kind="${kind}">Browse</button>` : ""}</div>
     ${hint ? `<div class="faint" style="margin-top:4px">${hint}</div>` : ""}</div>`;
+  if (!settingsTab) settingsTab = (st.yarg_exe || st.clonehero_exe) && st.songs_dir && st.live_dir ? "you" : "setup";
   page("Settings", "", `<div class="tabs" style="margin-bottom:14px">${SETTINGS_TABS.map(([k, l]) =>
       `<button class="${settingsTab === k ? "on" : ""}" data-stabgo="${k}">${l}</button>`).join("")}</div>
     <div data-stab="pc">${alertsCard()}</div>
+    <div class="card" id="setupcard" data-stab="setup">${setupHTML(st)}</div>
     <div class="card" id="myprof" data-stab="you"><h2>Your profile</h2><div class="empty"><span class="spinner"></span></div></div>
     <div class="card" data-stab="games"><h2>Folders and programs</h2>
       ${field("songs_dir", "Staging folder", "New charts are saved here for review first.")}
       ${field("live_dir", "Live folder", "Where published songs go (your Quickplay folder, which Syncthing sends to the Deck).")}
       ${field("charter", "Charter name", "Written into each song.", "")}
-      ${field("yarg_exe", "YARG", "YARG.exe, for Play in YARG.", "file")}
+      ${field("yarg_exe", "YARG", "YARG.exe, for Play in YARG. The YARC Launcher keeps it in its download folder, under YARG Installs\\…\\installation.", "file")}
+      ${field("clonehero_exe", "Clone Hero", "Clone Hero.exe, if you play Clone Hero.", "file")}
       ${field("moonscraper_exe", "Moonscraper", "Moonscraper Chart Editor.exe, for Open in Moonscraper.", "file")}
       <button class="btn primary" id="save" style="margin-top:16px">Save</button></div>
     <div class="card" data-stab="advanced"><h2>Learned from your ratings</h2><p class="faint" style="margin-top:0">New charts adjust once two charts agree. A new model starts fresh.</p><div id="learned"><span class="spinner"></span></div></div>
@@ -1746,7 +1884,10 @@ async function renderSettings() {
     <div class="card" data-stab="advanced"><h2>Error function</h2>
       <label class="item check" style="border:0;padding:0"><input type="checkbox" id="erroff" ${st.error_off ? "checked" : ""}>
         <div class="grow">Turn off error function<div class="faint">Skips the extra error checks when a song is added.</div></div></label></div>`);
-  $$("[data-stabgo]").forEach((b) => b.onclick = () => { settingsTab = b.dataset.stabgo; $$("[data-stabgo]").forEach((x) => x.classList.toggle("on", x === b)); showSettingsTab(); });
+  const goTab = (k) => { settingsTab = k; $$("[data-stabgo]").forEach((x) => x.classList.toggle("on", x.dataset.stabgo === k)); showSettingsTab(); window.scrollTo(0, 0); };
+  $$("[data-stabgo]").forEach((b) => b.onclick = () => goTab(b.dataset.stabgo));
+  $$("[data-setupgo]").forEach((b) => b.onclick = () => goTab(b.dataset.setupgo));
+  api("/api/hub").then((h) => { const x = $("#setuphub"); if (x && h.on) x.outerHTML = `<span class="chip green">On</span>`; }).catch(() => {});
   showSettingsTab();
   api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Your profile</h2><p class="chip red">${esc(e.message)}</p>`; });
   $("#erroff").onchange = async (e) => {
@@ -1796,7 +1937,7 @@ async function renderSettings() {
     if (v) $("#" + b.dataset.pick).value = v;
   });
   $("#save").onclick = async () => {
-    const body = {}; ["songs_dir", "live_dir", "charter", "yarg_exe", "moonscraper_exe"].forEach((k) => body[k] = $("#" + k).value);
+    const body = {}; ["songs_dir", "live_dir", "charter", "yarg_exe", "clonehero_exe", "moonscraper_exe"].forEach((k) => body[k] = $("#" + k).value);
     Object.assign(S.settings, await post("/api/settings", body)); toast("Saved");
   };
   $("#dl").onclick = async () => { $("#dlmsg").textContent = "Updating…"; const r = await post("/api/downloader/update"); $("#dlmsg").textContent = r.message; };
@@ -1996,8 +2137,13 @@ async function peopleHTML() {
   const [, f] = await Promise.all([loadPeople(), api("/api/fame")]);
   const list = S.peopleList || [], shamed = list.filter((p) => p.shame.gate).sort((a, b) => b.shame.gate - a.shame.gate);
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const h = owner() ? await api("/api/hub").catch(() => null) : null;
   return `${owner() ? `<div class="row spread wrap" style="gap:10px;margin-bottom:12px"><span class="faint">Tap someone for their page, phones and card.</span>
-      <label class="btn small" title="Someone with a RockWizard of their own sent you their card file">+ Add a card<input type="file" id="cardadd" accept=".json,application/json" hidden></label></div>` : ""}
+      <div class="row wrap" style="gap:8px">${h && h.on ? `<button class="btn small" id="hubinvite">Invite someone</button><button class="btn small" id="hubjoin">Join someone's</button>` : ""}
+      <label class="btn small" title="Someone with a RockWizard of their own sent you their card file">Add a card file<input type="file" id="cardadd" accept=".json,application/json" hidden></label></div></div>
+      ${h && !h.on ? `<p class="faint" style="margin-top:-4px">To invite friends who have a RockWizard of their own, turn on the hub in Settings &rarr; You.</p>` : ""}
+      ${h && h.pending.length ? `<div class="card">${h.pending.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""} accepted your invite
+        <div class="faint">Who are they here?</div></div><button class="btn small primary" data-pend="${esc(x.id)}" data-pendname="${esc(x.name)}">Choose</button></div>`).join("")}</div>` : ""}` : ""}
     ${fameHTML(f)}
     <div class="people">${list.map((p) => `<div class="card person link" data-user="${esc(p.name)}">${avatar(p.name, p.color, "big" + (p.online ? " on" : ""), false)}
       <div class="grow" style="min-width:0"><div class="ellipsis"><b>${esc(p.name)}</b>${p.me ? ` <span class="faint">(you)</span>` : ""}${p.owner ? ` <span class="chip accent">Host</span>` : ""}${p.guest ? ` <span class="chip" title="Has a RockWizard of their own">Guest</span>` : ""}</div>
@@ -2013,6 +2159,9 @@ async function peopleHTML() {
 function wirePeople(body) {  // the person cards are links (data-user)
   const inp = $("#cardadd", body);
   if (inp) inp.onchange = async () => { const f = inp.files[0]; inp.value = ""; if (f && await addGuestFromFile(f)) renderParty(true); };
+  const iv = $("#hubinvite", body); if (iv) iv.onclick = () => showInvite("");
+  const jn = $("#hubjoin", body); if (jn) jn.onclick = joinSomeone;
+  $$("[data-pend]", body).forEach((b) => b.onclick = async () => { if (await placePending({ id: b.dataset.pend, name: b.dataset.pendname })) renderParty(true); });
 }
 
 // ---------- Wall of Fame: the best average on each instrument ----------
@@ -2587,7 +2736,8 @@ async function renderProfile() {
 // A person's phones on this app and the card from their own RockWizard, on their page (owner only):
 // one place for each person, so nobody is in a phones list and a guests list twice.
 async function personLinks(name, me) {
-  const [devs, gs] = await Promise.all([api("/api/devices"), api("/api/guests")]);
+  const [devs, gs, hb] = await Promise.all([api("/api/devices"), api("/api/guests"), api("/api/hub").catch(() => ({}))]);
+  const hubOn = !!hb.on;
   const box = $("#profconn"); if (!box || pkey(hashArg("name")) !== pkey(name)) return;
   const ago = (t) => t ? `last seen ${since(t)}` : "not seen yet";
   const phones = devs.filter((d) => pkey(d.name || "") === pkey(name));
@@ -2606,7 +2756,10 @@ async function personLinks(name, me) {
         <div class="faint">${esc(counts || "Shares only who they are")}${g.games.length ? ` · plays ${esc(g.games.join(" and "))}` : ""} · card from ${esc(new Date(g.made * 1000).toLocaleDateString())}</div></div>
         <label class="btn small">Update<input type="file" data-cardfile accept=".json,application/json" hidden></label>
         <button class="btn small" id="cardrm">Remove</button></div>`
-      : `<div class="faint">No card yet. When ${esc(name)} has a RockWizard of their own, add the card file they send you in Backstage &rarr; People &rarr; Add a card.</div>`}`}`;
+      : `<div class="faint">No card yet. When ${esc(name)} has a RockWizard of their own, invite them to link it, or add the card file they send you.</div>
+        <div class="row wrap" style="gap:8px;margin-top:8px">${hubOn ? `<button class="btn small" id="linkinvite">Invite ${esc(name)} to link</button>` : ""}
+        <label class="btn small">Add a card file<input type="file" data-cardfile accept=".json,application/json" hidden></label></div>`}`}`;
+  const li = $("#linkinvite", box); if (li) li.onclick = () => showInvite(name);
   $$("[data-mine]", box).forEach((c) => c.onchange = async () => {
     try { await post(`/api/devices/${c.dataset.mine}`, { owner: c.checked }); toast(c.checked ? "Marked as yours" : "Now treated as a friend's device"); }
     catch (e) { c.checked = !c.checked; toast(e.message); }

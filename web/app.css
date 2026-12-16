@@ -144,7 +144,9 @@ label.field { display: block; font-size: 13px; color: var(--muted); margin-botto
 .tabs { display: flex; gap: 6px; padding: 4px; background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 /* Settings tabs: #main says which tab is open; cards of the other tabs stay hidden, even ones added later */
 #main[data-stabon] [data-stab] { display: none; }
-#main[data-stabon="you"] [data-stab="you"], #main[data-stabon="games"] [data-stab="games"], #main[data-stabon="pc"] [data-stab="pc"], #main[data-stabon="advanced"] [data-stab="advanced"] { display: block; }
+#main[data-stabon="setup"] [data-stab="setup"], #main[data-stabon="you"] [data-stab="you"], #main[data-stabon="games"] [data-stab="games"], #main[data-stabon="pc"] [data-stab="pc"], #main[data-stabon="advanced"] [data-stab="advanced"] { display: block; }
+/* one column at a reading width, left-aligned under the tabs, however wide the screen */
+#main[data-stabon] > [data-stab] { max-width: 920px; }
 .tabs button { border: 0; background: none; color: var(--muted); padding: 8px 14px; border-radius: 9px; cursor: pointer; font-weight: 600; white-space: nowrap; flex: none;
   transition: background .2s, color .2s, box-shadow .2s; }
 .tabs button:hover { color: var(--text); }
@@ -153,7 +155,7 @@ label.field { display: block; font-size: 13px; color: var(--muted); margin-botto
 .tabs.subtabs { background: none; border: 0; padding: 0; gap: 4px; }
 .tabs.subtabs button { padding: 6px 12px; font-size: 13px; border: 1px solid var(--border); }
 .tabs.subtabs button.on { box-shadow: none; border-color: var(--accent); }
-@media (max-width: 480px) { .tabs button { padding: 8px 10px; } }  /* four tabs (Settings) fit a phone */
+@media (max-width: 480px) { .tabs button { padding: 8px 7px; } }  /* five tabs (Settings) fit a phone */
 
 .list { display: flex; flex-direction: column; }
 .item { display: flex; align-items: center; gap: 12px; padding: 11px 4px; border-top: 1px solid var(--border); }
@@ -815,9 +817,6 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
   #ulist > .list, #tlist > .list, #shlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; align-items: start; align-content: start; }
   #ulist > .list > .item:nth-child(2), #tlist > .list > .item:nth-child(2), #shlist > .shgroup:nth-child(-n+2) { border-top: 0; }
   #shlist > :not(.shgroup):not(.shartist):not(.shsong) { grid-column: 1 / -1; }
-  main:has(> #boardcard) { columns: 2; column-gap: 18px; }
-  main:has(> #boardcard) > .top, main:has(> #boardcard) > #boardcard[open] { column-span: all; }
-  main:has(> #boardcard) > .card { break-inside: avoid; margin: 0 0 14px; }
 }
 
 /* a text box and its button stay together, not at opposite ends of the page */

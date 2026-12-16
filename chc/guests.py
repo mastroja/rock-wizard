@@ -99,12 +99,14 @@ def here_name(rec: dict) -> str:
     return rec.get("here_as") or rec["card"]["name"]
 
 
-def save(c: dict, here_as: str) -> dict:
+def save(c: dict, here_as: str, via: str = "") -> dict:
     """Keep a checked card for the person `here_as` on this app; returns its record
-    ({card, here_as, added, updated})."""
+    ({card, here_as, via, added, updated}). `via` is "hub" for a card the hub brings (it goes when
+    they leave your app there) or "file" for one added from a file; kept as it was if not given."""
     with _lock:
         old = get(c["id"])
-        rec = {"card": c, "here_as": here_as, "added": old["added"] if old else time.time(), "updated": time.time()}
+        rec = {"card": c, "here_as": here_as, "via": via or (old or {}).get("via") or "file",
+               "added": old["added"] if old else time.time(), "updated": time.time()}
         DIR.mkdir(parents=True, exist_ok=True)
         tmp = _file(c["id"]).with_suffix(".part")
         tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
