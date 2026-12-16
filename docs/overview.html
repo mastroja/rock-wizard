@@ -4,374 +4,452 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RockWizard Progress and Roadmap</title>
+<meta name="claude:search" content="A progress report for RockWizard, an app that writes playable rhythm-game charts for songs. It shows the training run in progress with a live progress bar, a switchable chart of how each instrument's model has improved against a human ceiling, what was tried, and the roadmap. Dark purple and pink dashboard look.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-/* RockWizard's own palette (web/app.css), one dark world like the app.
-   Layout: a single reading column; features as a grid of groups; training as numbers first, then the story. */
+/* RockWizard's own palette (web/app.css): one dark world, like the app, in every theme. */
 :root {
-  --bg: #0c0d1a;
-  --surface: #171a33;
-  --surface2: #1e2242;
-  --border: #2a2f57;
-  --text: #eef0ff;
-  --muted: #a3a9d1;
-  --faint: #7a80a8;
-  --accent: #8b5cff;
-  --accent2: #d54cff;
-  --hot: #ff4ca8;
-  --good: #35d08b;
-  --warn: #ffb547;
-  --bad: #ff5d72;
-  --grad: linear-gradient(135deg, #7c5cff 0%, #b14cff 55%, #ff4ca8 100%);
-  --body: "Segoe UI Variable Text", "Segoe UI", "Figtree", system-ui, -apple-system, Roboto, sans-serif;
-  --display: "Segoe UI Variable Display", "Segoe UI", "Figtree", system-ui, -apple-system, sans-serif;
   color-scheme: dark;
+  --bg: #0c0d1a; --s1: #161931; --s2: #1f2343; --line: #2b3059;
+  --ink: #eef0ff; --mute: #a9afd6; --faint: #8086ad;
+  --violet: #8b5cff; --pink: #ff4ca8; --good: #35d08b; --warn: #ffb547; --bad: #ff5d72;
+  --grad: linear-gradient(90deg, #7c5cff, #ff4ca8);
+  --font: "Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
-* { box-sizing: border-box; }
-html { background: var(--bg); }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--body); font-size: 16px; line-height: 1.55; }
-.wrap { max-width: 1040px; margin: 0 auto; padding: 40px 20px 80px; display: grid; gap: 56px; }
-h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; line-height: 1.15; }
-h1 { font-size: clamp(32px, 5vw, 46px); font-weight: 800; letter-spacing: -0.5px; }
-h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-h2 { font-size: 28px; font-weight: 750; }
-h3 { font-size: 18px; font-weight: 700; }
-p { margin: 0; max-width: 68ch; }
-.muted { color: var(--muted); }
-.faint { color: var(--faint); font-size: 14px; }
+:root[data-theme=light], :root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+html { background: var(--bg); scroll-padding-top: 72px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--font); overflow-x: clip; }
+main { max-width: 1120px; margin: 0 auto; padding: 0 max(16px, 4vw) 72px; }
+h1, h2, h3 { margin: 0; line-height: 1.1; text-wrap: balance; }
+h1 { font-size: clamp(34px, 5vw, 50px); font-weight: 800; letter-spacing: -.5px; }
+h2 { font-size: clamp(24px, 3vw, 30px); font-weight: 800; }
+h3 { font-size: 17px; font-weight: 700; }
+p { margin: 0; max-width: 70ch; }
+.mute { color: var(--mute); }
+.small { color: var(--faint); font-size: 14px; }
 .num { font-variant-numeric: tabular-nums; }
-section { display: grid; gap: 20px; }
-.sec-head { display: grid; gap: 8px; }
-.sec-head::after { content: ""; width: 64px; height: 4px; border-radius: 2px; background: var(--grad); }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+section { padding-top: 56px; display: grid; gap: 18px; }
+.card { background: var(--s1); border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.4vw, 24px); }
 
 /* top */
-header { display: grid; gap: 14px; }
-.status { display: flex; flex-wrap: wrap; gap: 10px; }
-.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 14px; font-weight: 600;
-  background: var(--surface2); border: 1px solid var(--border); color: var(--muted); }
-.pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-.pill.live { color: var(--text); border-color: rgba(139, 92, 255, .6); }
-.pill.live i { background: var(--accent); box-shadow: 0 0 0 4px rgba(139, 92, 255, .25); }
+header { padding-top: 36px; display: grid; gap: 12px; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill { padding: 5px 12px; border-radius: 999px; background: var(--s2); border: 1px solid var(--line); color: var(--mute); font-size: 14px; font-weight: 600; }
+.pill.live { color: var(--ink); border-color: var(--violet); }
+nav { position: sticky; top: 0; z-index: 5; background: rgba(12, 13, 26, .92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line);
+  display: flex; gap: 4px; overflow-x: auto; margin: 20px calc(-1 * max(16px, 4vw)) 0; padding: 8px max(16px, 4vw); }
+nav a { flex: none; color: var(--mute); text-decoration: none; font-weight: 600; font-size: 15px; padding: 8px 12px; border-radius: 10px; }
+nav a:hover, nav a:focus-visible { color: var(--ink); background: var(--s2); outline: none; }
 
-/* how it works */
-.flow { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; counter-reset: step; }
-.flow > div { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: grid; gap: 4px; align-content: start; }
-.flow b { font-size: 15px; }
-.flow b::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px;
-  border-radius: 50%; background: var(--grad); color: #fff; font-size: 12px; font-weight: 800; }
-.flow span { color: var(--muted); font-size: 14px; }
-@media (max-width: 900px) { .flow { grid-template-columns: repeat(3, 1fr); } }
-@media (max-width: 520px) { .flow { grid-template-columns: 1fr; } }
+/* bars */
+.bar { position: relative; height: 12px; border-radius: 6px; background: var(--s2); overflow: hidden; }
+.bar i { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--grad); }
+.bar.big { height: 22px; border-radius: 11px; }
+.bar.big i { border-radius: 11px; }
 
-/* features */
-.groups { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
-@media (max-width: 760px) { .groups { grid-template-columns: 1fr; } }
-.group { display: grid; gap: 12px; align-content: start; }
-.group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.group li { display: grid; gap: 2px; padding-left: 14px; border-left: 2px solid var(--border); }
-.group li b { font-weight: 650; }
-.group li span { color: var(--muted); font-size: 14.5px; }
-.tag { font-size: 12px; font-weight: 700; letter-spacing: .3px; color: var(--accent2); text-transform: uppercase; }
+/* progress */
+.run { display: grid; gap: 18px; border-color: var(--violet);
+  background: radial-gradient(120% 140% at 0 0, rgba(139, 92, 255, .22), transparent 55%), var(--s1); }
+.run-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px; }
+.run-pct { font-size: clamp(44px, 7vw, 64px); font-weight: 800; line-height: 1; }
+.run-pct small { font-size: 18px; color: var(--mute); font-weight: 600; margin-left: 6px; }
+.state { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; padding: 4px 10px; border-radius: 999px; background: var(--s2); }
+.state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.state.running { color: var(--good); } .state.paused { color: var(--warn); } .state.failed { color: var(--bad); } .state.done { color: var(--violet); }
+.parts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 980px) { .parts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .parts { grid-template-columns: minmax(0, 1fr); } }
+.part { background: var(--s2); border-radius: 12px; padding: 14px; display: grid; gap: 10px; align-content: start; }
+.part-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
+.part ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14.5px; }
+.part li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; color: var(--faint); }
+.part li::before { content: ""; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; border: 2px solid var(--line); }
+.part li.done { color: var(--mute); } .part li.done::before { background: var(--violet); border-color: var(--violet); }
+.part li.running, .part li.paused, .part li.failed { color: var(--ink); font-weight: 600; }
+.part li.running::before { border-color: var(--good); background: var(--good); box-shadow: 0 0 0 4px rgba(53, 208, 139, .2); }
+.part li.paused::before { border-color: var(--warn); background: var(--warn); }
+.part li.failed::before { border-color: var(--bad); background: var(--bad); }
+.part li em { display: block; font-style: normal; font-weight: 500; color: var(--mute); font-size: 13.5px; }
+.part li .bar { height: 6px; margin-top: 5px; }
 
-/* training numbers */
-.gap-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-@media (max-width: 980px) { .gap-grid { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 760px) { .gap-grid { grid-template-columns: 1fr; } }
-.gap { display: grid; gap: 10px; }
-.gap .big { font-family: var(--display); font-size: 40px; font-weight: 800; line-height: 1; }
-.gap .big small { font-size: 16px; font-weight: 600; color: var(--muted); }
-.bar { position: relative; height: 12px; border-radius: 6px; background: var(--surface2); overflow: hidden; }
-.bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--grad); }
-.gap dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 14px; color: var(--muted); }
-.gap dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
+/* models */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs button { font: inherit; font-weight: 700; color: var(--mute); background: var(--s2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 16px; min-height: 44px; cursor: pointer; }
+.tabs button[aria-selected=true] { color: #fff; background: var(--violet); border-color: var(--violet); }
+.tabs button:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px; }
+.model { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
+@media (max-width: 820px) { .model { grid-template-columns: minmax(0, 1fr); } }
+.head { display: grid; gap: 12px; align-content: start; }
+.head .score { font-size: 52px; font-weight: 800; line-height: 1; }
+.head .score small { font-size: 17px; font-weight: 600; color: var(--mute); }
+dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: 14.5px; color: var(--mute); }
+dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+.hist { display: grid; gap: 4px; align-content: start; }
+.row { display: grid; grid-template-columns: 128px minmax(0, 1fr) 56px; gap: 4px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: 0; }
+.row b { font-weight: 700; font-size: 15px; }
+.row b span { display: block; font-weight: 500; color: var(--faint); font-size: 13px; }
+.row .num { text-align: right; font-weight: 700; }
+.row p { grid-column: 2 / 4; color: var(--mute); font-size: 14px; }
+.track { position: relative; height: 14px; border-radius: 7px; background: var(--s2); }
+.track i { position: absolute; inset: 0 auto 0 0; border-radius: 7px; background: var(--grad); }
+.track i.old { background: #4a4f80; }
+.track i.next { background: repeating-linear-gradient(135deg, rgba(139, 92, 255, .45) 0 6px, transparent 6px 12px); border: 1px dashed var(--violet); }
+.track u { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed var(--pink); text-decoration: none; }
+.delta { position: relative; height: 14px; border-radius: 7px; background: var(--s2); border-right: 3px solid var(--mute); }
+.delta i { position: absolute; top: 0; bottom: 0; right: 0; border-radius: 7px 0 0 7px; background: var(--bad); }
+.delta.next { border: 1px dashed var(--violet); background: repeating-linear-gradient(135deg, rgba(139, 92, 255, .3) 0 6px, transparent 6px 12px); }
+.row .lost { color: var(--bad); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13.5px; color: var(--mute); }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--grad); }
+.legend .old::before { background: #4a4f80; }
+.legend .ceil::before { width: 0; height: 12px; border-left: 2px dashed var(--pink); border-radius: 0; }
 
-.chart { overflow-x: auto; }
-.chart svg { display: block; width: 100%; min-width: 560px; height: auto; }
-
-table { width: 100%; border-collapse: collapse; font-size: 15px; }
-th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
-th { color: var(--faint); font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
-td.num { white-space: nowrap; }
-.table { overflow-x: auto; padding: 4px 8px; }
-.model { font-weight: 700; white-space: nowrap; }
-.up { color: var(--good); font-weight: 650; }
-.flat { color: var(--warn); font-weight: 650; }
-.down { color: var(--bad); font-weight: 650; }
-
-.twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 760px) { .twocol { grid-template-columns: 1fr; } }
+/* lists */
+.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.list li { display: grid; gap: 2px; }
-.list li span { color: var(--muted); font-size: 14.5px; }
-
-.now { border-color: rgba(139, 92, 255, .55); background: linear-gradient(180deg, rgba(139, 92, 255, .12), rgba(139, 92, 255, 0) 60%), var(--surface); display: grid; gap: 14px; }
-.hopes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-@media (max-width: 760px) { .hopes { grid-template-columns: 1fr; } }
-.hopes > div { background: var(--surface2); border-radius: 10px; padding: 14px; display: grid; gap: 4px; align-content: start; }
-.hopes span { color: var(--muted); font-size: 14.5px; }
-
-.road { display: grid; gap: 10px; counter-reset: r; }
-.road > div { display: grid; grid-template-columns: 38px 1fr auto; gap: 14px; align-items: start; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
-.road > div::before { counter-increment: r; content: counter(r); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
-  background: var(--surface2); color: var(--accent2); font-weight: 800; font-family: var(--display); }
-.road > div.active::before { background: var(--grad); color: #fff; }
-.road b { font-weight: 650; }
-.road span { color: var(--muted); font-size: 14.5px; display: block; }
-.road em { font-style: normal; font-size: 12.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--surface2); color: var(--muted); white-space: nowrap; }
-.road .active em { background: rgba(139, 92, 255, .25); color: var(--text); }
-@media (max-width: 520px) { .road > div { grid-template-columns: 30px 1fr; } .road em { grid-column: 2; justify-self: start; } }
-footer { color: var(--faint); font-size: 13.5px; }
-html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.list li { display: grid; gap: 2px; padding-left: 14px; border-left: 2px solid var(--line); }
+.list li span { color: var(--mute); font-size: 14.5px; }
+.road { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.road li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: start; padding: 14px 16px; background: var(--s1); border: 1px solid var(--line); border-radius: 12px; }
+.road li span { color: var(--mute); font-size: 14.5px; display: block; }
+.road em { font-style: normal; font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--s2); color: var(--mute); white-space: nowrap; }
+.road li.now { border-color: var(--violet); } .road li.now em { background: var(--violet); color: #fff; }
+@media (max-width: 560px) { .road li { grid-template-columns: minmax(0, 1fr); } .road em { justify-self: start; } }
+.flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; counter-reset: s; }
+@media (max-width: 900px) { .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .flow { grid-template-columns: minmax(0, 1fr); } }
+.flow li { background: var(--s1); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 2px; align-content: start; }
+.flow b::before { counter-increment: s; content: counter(s); display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px;
+  border-radius: 50%; background: var(--violet); color: #fff; font-size: 12px; }
+.flow span { color: var(--mute); font-size: 14px; }
+.feat { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .feat { grid-template-columns: minmax(0, 1fr); } }
+.feat .card { display: grid; gap: 12px; align-content: start; }
+.feat ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--mute); font-size: 15px; }
+.feat ul b { color: var(--ink); font-weight: 650; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--faint); font-size: 13px; font-weight: 700; }
+td.num, th.num { text-align: right; }
+footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
+@media (prefers-reduced-motion: no-preference) { .bar i, .track i { transition: width .4s ease; } }
 </style>
 </head>
 <body>
-<div class="wrap">
+<main>
 
 <header>
-  <h1>Rock<span>Wizard</span></h1>
-  <p class="muted" style="font-size:18px">Pick a song and RockWizard writes a playable YARG chart for it: guitar, bass, drums and vocals, on every difficulty. It runs on a home PC, friends use it from their phones, and the charts land on the Steam Deck by themselves. This page lists what it does, how its models have improved, and what's next.</p>
-  <div class="status">
-    <span class="pill live"><i></i>Live at rockwizard.org</span>
-    <span class="pill"><i></i>Blaze 3.2 · Quake 2.2 · Thunder 2.0 in the app</span>
-    <span class="pill"><i></i>959 human charts to learn from, 2,468 more on the way</span>
-    <span class="pill"><i></i>As of Dec 15, 2026</span>
+  <h1>RockWizard</h1>
+  <p class="mute" style="font-size:18px">Pick a song and RockWizard writes a playable YARG chart for it: guitar, bass, drums and vocals, on every difficulty. Friends use it from their phones, and charts land on the Steam Deck by themselves.</p>
+  <div class="pills">
+    <span class="pill live">Live at rockwizard.org</span>
+    <span class="pill">In the app: Blaze 3.2 · Quake 2.2 · Thunder 2.0</span>
+    <span class="pill">Learning from 959 library songs + 2,329 Encore songs</span>
+    <span class="pill">Updated Dec 16, 2026</span>
   </div>
 </header>
 
-<section>
-  <div class="sec-head"><h2>How a chart gets made</h2></div>
-  <div class="flow">
-    <div><b>Find a song</b><span>Search by name, paste a YouTube link, or upload your own file.</span></div>
-    <div><b>Split it</b><span>BS-RoFormer separates guitar, bass, drums and vocals into their own stems.</span></div>
-    <div><b>Write notes</b><span>Trained models listen to each stem and place the notes; Whisper writes the lyrics.</span></div>
-    <div><b>Tidy it</b><span>A beat grid, repeated sections charted alike, then Hard, Medium and Easy.</span></div>
-    <div><b>Review</b><span>Watch the chart on the note highway in Staging, then publish.</span></div>
-    <div><b>Play</b><span>It goes to Quickplay and syncs to the Steam Deck through Syncthing.</span></div>
+<nav aria-label="Sections">
+  <a href="#now">Running now</a><a href="#models">Models</a><a href="#next">What's next</a><a href="#tried">Tried</a><a href="#data">Training data</a><a href="#app">The app</a>
+</nav>
+
+<section id="now">
+  <div>
+    <h2>Run 17: every part learns from 3.4× the songs</h2>
+    <p class="mute" style="margin-top:8px">The Encore songs are split into instruments, then Blaze trains twice (plain and with better ears) and the better one wins. Quake and Thunder train after it. Nothing goes into the app until you've seen the scores and said yes.</p>
+  </div>
+  <div class="card run" id="run">
+    <div class="run-top">
+      <div><div class="run-pct num" id="run-pct">5%<small>of run 17</small></div></div>
+      <div style="display:grid;gap:6px;justify-items:end;text-align:right">
+        <span class="state running" id="run-state">Running</span>
+        <span class="small" id="run-eta"></span>
+      </div>
+    </div>
+    <div class="bar big" role="progressbar" aria-label="Run 17 progress" aria-valuemin="0" aria-valuemax="100" id="run-bar"><i style="width:5%"></i></div>
+    <div class="parts" id="run-parts"></div>
+    <p class="small" id="run-note">Each step's share of the bar is how long it should take. Pausing for games stops the clock; the finish time moves back by the length of the pause.</p>
   </div>
 </section>
 
-<section>
-  <div class="sec-head"><h2>Features</h2><p class="muted">Everything built since Oct 23, grouped by what you do with it.</p></div>
-  <div class="groups">
-    <div class="card group">
-      <span class="tag">Making charts</span>
-      <ul>
-        <li><b>Search first</b><span>Finds existing community charts, song details and YouTube sources in one search.</span></li>
-        <li><b>Suggested songs</b><span>A new batch every week from the iTunes charts, bands you already play and hand picks, with clips to hear first.</span></li>
-        <li><b>Queue with votes</b><span>One song at a time on the graphics card; friends vote for what goes next.</span></li>
-        <li><b>Every difficulty</b><span>Hard, Medium and Easy are cut down from Expert by a model trained on how human charters do it.</span></li>
-        <li><b>Vocals with lyrics</b><span>A PART VOCALS track with pitched notes, lyrics and phrases, for YARG.</span></li>
-        <li><b>Repeats charted alike</b><span>A chorus plays the same every time it comes back, like a human chart.</span></li>
-        <li><b>Difficulty ratings</b><span>Each part gets a 0–6 rating the game shows.</span></li>
-        <li><b>Only the parts a song has</b><span>Leave drums or bass out of a new chart, or take a part off a charted song.</span></li>
-        <li><b>No repeats</b><span>Before making or downloading a song, it looks for any version already in the game, on the shelf, in Staging or in the queue.</span></li>
+<section id="models">
+  <div>
+    <h2>How close each model is to a human</h2>
+    <p class="mute" style="margin-top:8px">Scores come from test songs the models never trained on, checked against the real human charts. The pink line is two different humans charting the same song: they only agree that often, so it's the ceiling.</p>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Instrument">
+    <button role="tab" id="tab-guitar" aria-selected="true" aria-controls="model">Guitar · Blaze</button>
+    <button role="tab" id="tab-bass" aria-selected="false" aria-controls="model">Bass · Quake</button>
+    <button role="tab" id="tab-drums" aria-selected="false" aria-controls="model">Drums · Thunder</button>
+    <button role="tab" id="tab-vocals" aria-selected="false" aria-controls="model">Vocals</button>
+  </div>
+  <div class="card model" id="model" role="tabpanel"></div>
+  <p class="small">F1 runs from 0 to 1 and counts both missed and extra notes. "Exact frets" means the right time and exactly the human's frets; "right pad" means the right time on the right drum.</p>
+</section>
+
+<section id="next">
+  <h2>What's next</h2>
+  <p class="mute">Guitar frets are the biggest gap: Blaze gets 0.28 exact frets where two humans agree about 0.52. Training runs go one at a time on the graphics card.</p>
+  <ol class="road">
+    <li class="now"><div><b>Run 17: more songs, and better ears decided</b><span>The progress bar above. Blaze trains with and without the MERT music model on the same songs, and the winner decides how bass trains too.</span></div><em>Now · about Sat Dec 19</em></li>
+    <li><div><b>Note-by-note writer, done properly (run 15)</b><span>Four copies of Blaze, each trained without a quarter of the songs, so the writer learns from what Blaze hears on songs it doesn't know. Redone on top of run 17's Blaze.</span></div><em>After run 17</em></li>
+    <li><div><b>A pitch transcriber as a helper</b><span>Spotify's Basic Pitch turns audio into played notes. Feeding those to Blaze could help frets follow the melody. A quick side test.</span></div><em>Next free slot</em></li>
+    <li><div><b>Learn from your fixes</b><span>Moments you fixed or checked, and sections you described and kept, become training data once there are a few hundred.</span></div><em>As fixes add up</em></li>
+    <li><div><b>Vocals and keys from the Encore charts</b><span>Count the Encore charts with human vocal and keys parts; if there are enough, train a real vocals model and a first keys part.</span></div><em>Planned</em></li>
+    <li><div><b>One model from audio to the whole chart</b><span>Timing and frets written together, straight from the audio. The biggest upside, and with about 3,300 charts it's finally worth trying.</span></div><em>Later</em></li>
+    <li><div><b>Full-band play test</b><span>Play drums and vocals on RockWizard charts, rate them, and fix drum notes with tap-to-fix.</span></div><em>When the gear arrives</em></li>
+  </ol>
+  <div class="cols">
+    <div class="card"><h3 style="margin-bottom:10px">App features planned</h3>
+      <ul class="list">
+        <li><b>Hammer-ons and taps from section notes</b><span>"Too many hammer-ons here" is saved but can't change the chart yet.</span></li>
+        <li><b>Better vocal timing</b><span>56% of syllables start within 0.1 s of the human's, up from 50%. About a third of charted singing still isn't in the human chart.</span></li>
+        <li><b>A new name for the project folder</b><span>Later.</span></li>
       </ul>
     </div>
-    <div class="card group">
-      <span class="tag">Reviewing and the library</span>
-      <ul>
-        <li><b>Note highway</b><span>Watch any chart scroll by with the song, for guitar, bass or drums.</span></li>
-        <li><b>Listen</b><span>Play the whole song with just the instruments you pick.</span></li>
-        <li><b>Checks with fixes</b><span>Flags the spots the models were least sure of, and suggests a fix for silent or empty stretches.</span></li>
-        <li><b>Staging, then Quickplay</b><span>New charts wait in Staging until you mark them good and publish.</span></li>
-        <li><b>Rechart</b><span>Remake one song, Cleaner (fewer notes) or Busier (more fast notes).</span></li>
-        <li><b>Update charts</b><span>Remakes the songs that are behind today's models, backing up the old chart first; hand-edited charts are left alone.</span></li>
-        <li><b>Tidy, duplicates, covers</b><span>Fixes "Artist - Title" names and makes band spellings match, finds duplicate songs across the game, Staging and the shelf, and fetches missing album art.</span></li>
-        <li><b>The shelf</b><span>Songs you never play leave the game but stay on the PC to learn from. It suggests which, from YARG and Clone Hero play counts.</span></li>
-        <li><b>Version records</b><span>Every chart notes which models and charting version made it.</span></li>
-        <li><b>Play ratings</b><span>Rate a chart after playing it; ratings tune how future charts are made.</span></li>
-      </ul>
-    </div>
-    <div class="card group">
-      <span class="tag">Backstage with friends</span>
-      <ul>
-        <li><b>Join from a phone</b><span>Scan a QR code and it works from anywhere at rockwizard.org; it installs like an app.</span></li>
-        <li><b>Profiles and avatars</b><span>A builder or your own photo; songs you add carry your name.</span></li>
-        <li><b>Bands</b><span>Names (or roll the dice), logos, band pictures, roles, set lists and a band tee.</span></li>
-        <li><b>Gigs</b><span>Gig nights, battle of the bands, likes and posters in several styles.</span></li>
-        <li><b>Tonight's setlist</b><span>One shared list everyone can add to.</span></li>
-      </ul>
-    </div>
-    <div class="card group">
-      <span class="tag">Scores</span>
-      <ul>
-        <li><b>YARG scores import themselves</b><span>From YARG on the PC and, through Syncthing, on the Steam Deck. Only new bests are logged.</span></li>
-        <li><b>Linked profiles</b><span>Each YARG profile is matched to a person here.</span></li>
-        <li><b>Difficulties that count</b><span>Play only Expert? Easy plays on your profile won't count.</span></li>
-        <li><b>Hand your profile over</b><span>Someone else playing as you? Pick them, and their plays go to them.</span></li>
-        <li><b>Top performances</b><span>Averages per instrument and difficulty, and your best songs.</span></li>
+    <div class="card"><h3 style="margin-bottom:10px">Lyrics</h3>
+      <ul class="list">
+        <li><b>Where words come from</b><span>Published lyrics (lrclib.net) when Whisper hears at least 35% of them in the vocal track; otherwise Whisper's own words. Whisper times every word either way.</span></li>
+        <li><b>Why they sometimes look odd</b><span>Words Whisper never heard are spread over the singing, repeats only Whisper heard are kept, and syllables are split by a simple vowel rule.</span></li>
       </ul>
     </div>
   </div>
 </section>
 
-<section>
-  <div class="sec-head">
-    <h2>How close the models are to a human</h2>
-    <p class="muted">Each model is tested on songs it never trained on, against the real human charts. The ceiling is two different humans charting the same song: they agree only that often, so no model can be expected to beat it.</p>
-  </div>
-  <div class="gap-grid">
-    <div class="card gap">
-      <h3>Guitar</h3>
-      <div class="big num">0.281 <small>of 0.516</small></div>
-      <div class="bar" role="img" aria-label="54% of the way to the human ceiling"><i style="width:54%"></i></div>
-      <dl><dt>Measure</dt><dd>exact frets F1</dd><dt>Way to the ceiling</dt><dd>54%</dd><dt>Notes at the right time</dt><dd>0.885</dd></dl>
-    </div>
-    <div class="card gap">
-      <h3>Bass</h3>
-      <div class="big num">0.476 <small>of 0.647</small></div>
-      <div class="bar" role="img" aria-label="74% of the way to the human ceiling"><i style="width:74%"></i></div>
-      <dl><dt>Measure</dt><dd>exact frets F1</dd><dt>Way to the ceiling</dt><dd>74%</dd><dt>Notes at the right time</dt><dd>0.905</dd></dl>
-    </div>
-    <div class="card gap">
-      <h3>Drums</h3>
-      <div class="big num">0.772 <small>of 0.851</small></div>
-      <div class="bar" role="img" aria-label="91% of the way to the human ceiling"><i style="width:91%"></i></div>
-      <dl><dt>Measure</dt><dd>right pad F1</dd><dt>Way to the ceiling</dt><dd>91%</dd><dt>Any hit at the right time</dt><dd>0.903</dd></dl>
-    </div>
-    <div class="card gap">
-      <h3>Vocals</h3>
-      <div class="big num">91% <small>on pitch</small></div>
-      <div class="bar" role="img" aria-label="91% on pitch"><i style="width:91%"></i></div>
-      <dl><dt>Syllables within 0.1 s</dt><dd>56%</dd><dt>Words matching</dt><dd>77%</dd><dt>Charted singing that's real</dt><dd>65%</dd></dl>
-    </div>
-  </div>
-  <p class="faint">F1 runs from 0 to 1 and counts both missed notes and extra notes. "Exact frets" means the note is at the right time and on exactly the same frets as the human's. Vocals aren't a trained model: they were scored on 29 test songs on Dec 14, and have no human ceiling measured yet. "On pitch" counts any octave, within a semitone, while both charts have singing.</p>
-
-  <div class="card chart">
-    <h3 style="margin-bottom:6px">Guitar, model by model</h3>
-    <p class="faint" style="margin-bottom:10px">Exact frets F1 on the same 39–41 test songs, with the human ceiling for scale.</p>
-    <svg viewBox="0 0 640 250" role="img" aria-label="Guitar exact frets F1 rose from 0.193 with Blaze 2.0 to 0.281 with Blaze 3.1; the human ceiling is 0.516">
-      <g stroke="#2a2f57" stroke-width="1">
-        <line x1="60" y1="200" x2="610" y2="200"/><line x1="60" y1="167.3" x2="610" y2="167.3"/><line x1="60" y1="134.5" x2="610" y2="134.5"/>
-        <line x1="60" y1="101.8" x2="610" y2="101.8"/><line x1="60" y1="69.1" x2="610" y2="69.1"/><line x1="60" y1="36.4" x2="610" y2="36.4"/>
-      </g>
-      <g fill="#7a80a8" font-size="12" text-anchor="end" font-family="Segoe UI, Figtree, sans-serif">
-        <text x="52" y="204">0</text><text x="52" y="171">0.1</text><text x="52" y="138">0.2</text><text x="52" y="106">0.3</text><text x="52" y="73">0.4</text><text x="52" y="40">0.5</text>
-      </g>
-      <line x1="60" y1="31.1" x2="610" y2="31.1" stroke="#ff4ca8" stroke-width="1.5" stroke-dasharray="6 5"/>
-      <text x="606" y="24" fill="#ff4ca8" font-size="12.5" font-weight="700" text-anchor="end" font-family="Segoe UI, Figtree, sans-serif">Human ceiling 0.516</text>
-      <defs><linearGradient id="fillg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8b5cff" stop-opacity=".35"/><stop offset="1" stop-color="#8b5cff" stop-opacity="0"/></linearGradient></defs>
-      <path d="M80 136.8 L205 136.5 L330 123.7 L455 111.3 L580 108 L580 200 L80 200 Z" fill="url(#fillg)"/>
-      <polyline points="80,136.8 205,136.5 330,123.7 455,111.3 580,108" fill="none" stroke="#b14cff" stroke-width="3" stroke-linejoin="round"/>
-      <g fill="#eef0ff" font-size="12.5" font-weight="700" text-anchor="middle" font-family="Segoe UI, Figtree, sans-serif">
-        <circle cx="80" cy="136.8" r="4.5" fill="#b14cff"/><text x="80" y="155">0.193</text>
-        <circle cx="205" cy="136.5" r="4.5" fill="#b14cff"/><text x="205" y="125">0.194</text>
-        <circle cx="330" cy="123.7" r="4.5" fill="#b14cff"/><text x="330" y="112">0.233</text>
-        <circle cx="455" cy="111.3" r="4.5" fill="#b14cff"/><text x="455" y="100">0.271</text>
-        <circle cx="580" cy="108" r="6" fill="#ff4ca8"/><text x="580" y="94">0.281</text>
-      </g>
-      <g fill="#a3a9d1" font-size="12.5" text-anchor="middle" font-family="Segoe UI, Figtree, sans-serif">
-        <text x="80" y="222">Blaze 2.0</text><text x="205" y="222">Blaze 2.1</text><text x="330" y="222">Blaze 2.2</text><text x="455" y="222">Blaze 3.0</text><text x="580" y="222">Blaze 3.1</text>
-        <text x="80" y="239" fill="#7a80a8" font-size="11.5">Oct 25</text><text x="205" y="239" fill="#7a80a8" font-size="11.5">Oct 26</text><text x="330" y="239" fill="#7a80a8" font-size="11.5">Oct 26</text><text x="455" y="239" fill="#7a80a8" font-size="11.5">Nov 9</text><text x="580" y="239" fill="#7a80a8" font-size="11.5">Nov 10</text>
-      </g>
-    </svg>
+<section id="tried">
+  <h2>Tried, and not kept</h2>
+  <div class="card">
+    <ul class="list" style="columns:2 320px;column-gap:28px;display:block">
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Better ears alone (run 16)</b><span>Holds jumped 0.485 → 0.676 but frets dipped 0.264 → 0.254. Tried again in run 17 with 3.4× the songs, head to head.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Note-by-note writer, first try (run 14)</b><span>0.255 exact frets against Blaze's 0.264: it learned to copy Blaze. Run 15 does it properly.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Rhythm guitar from 25 charts (run 13)</b><span>Timing rose (0.797 → 0.818), frets didn't. Copying the lead chart is still better.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Bigger network for drums (run 12)</b><span>0.750 right pad against 0.765 for the smaller one.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Guitar and bass on the bigger set (run 11)</b><span>Guitar found taps but its frets fell (0.245 vs 0.264); bass came out even.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Choosing chord part or riff per bar (run 10)</b><span>Right 84% of the time, but charts came out the same (0.281 vs 0.283).</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Cleaner drum input</b><span>Right pad fell on BS-RoFormer stems (0.772 → 0.746).</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Extra weight on fast runs and solos</b><span>Exact frets dropped 0.233 → 0.221.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Stereo guitar input</b><span>+0.005 exact frets: not worth slower charting.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Song-wide pitch profile</b><span>Telling the model the song's range made guitar and bass slightly worse.</span></li>
+    </ul>
   </div>
 </section>
 
-<section>
-  <div class="sec-head"><h2>Every model the app has used</h2><p class="muted">Each part has its own name: guitar Blaze, bass Quake, drums Thunder, beats Pulse. The first number goes up for a new network or training set, the second for tuning, a new output or a new stem. Gains are measured on held-out test songs against the model before it.</p></div>
-  <div class="card table">
-    <table>
-      <thead><tr><th>Model</th><th>Since</th><th>What changed</th><th>Measured gain</th></tr></thead>
-      <tbody>
-        <tr><td class="model">Blaze 1.0 · Quake 1.0 · Thunder 1.0</td><td class="num">Oct 24</td><td>First learned models, replacing hand-written pitch rules. Pulse 1.0 tracks beats and downbeats.</td><td>The start of learned charting</td></tr>
-        <tr><td class="model">Blaze 1.1 · Quake 1.1</td><td class="num">Oct 24</td><td>Decoding tuned on validation songs.</td><td>Thresholds set from data, not guesses</td></tr>
-        <tr><td class="model">Blaze 2.0 · Quake 2.0 · Thunder 2.0</td><td class="num">Oct 25</td><td>v2 training set: bass learns from 734 songs instead of 252, using separated stems.</td><td>Guitar exact frets <span class="num">0.193</span>, bass <span class="num">0.455</span></td></tr>
-        <tr><td class="model">Blaze 2.1 · Quake 2.1</td><td class="num">Oct 26</td><td>Learns whether each note moves up, stays or moves down, the way charters follow a melody.</td><td><span class="up">Bass holds 0.584 → 0.676</span></td></tr>
-        <tr><td class="model">Blaze 2.2</td><td class="num">Oct 26</td><td>Learns how many frets each note has (chord size was the biggest guitar error).</td><td><span class="up">Exact frets 0.194 → 0.233</span></td></tr>
-        <tr><td class="model">Blaze Busy 1.0</td><td class="num">Oct 30</td><td>A side model for Rechart's Busier style that catches more fast notes.</td><td>An option, not the default</td></tr>
-        <tr><td class="model">Blaze 3.0</td><td class="num">Nov 9</td><td>A much bigger network that can look across the whole window for the same riff.</td><td><span class="up">Exact frets 0.233 → 0.271</span>, on time 0.862 → 0.877</td></tr>
-        <tr><td class="model">Blaze 3.1</td><td class="num">Nov 10</td><td>Hears the guitar stem from BS-RoFormer, a better separator.</td><td><span class="up">Exact frets 0.273 → 0.281</span>, on time 0.879 → 0.885</td></tr>
-        <tr><td class="model">Charting 3</td><td class="num">Nov 17</td><td>Held notes tuned for each model through the app's own decoding.</td><td><span class="up">Guitar holds 0.528 → 0.728</span>: 68% of real holds caught, up from 38%</td></tr>
-        <tr><td class="model">Quake 2.2</td><td class="num">Nov 17</td><td>Hears the bass stem from BS-RoFormer.</td><td><span class="up">Exact frets 0.463 → 0.476</span>, melody shape 0.909 → 0.928</td></tr>
-        <tr><td class="model">Blaze 3.2</td><td class="num">Dec 14</td><td>Tap notes: a small network on top of Blaze 3.1 that leaves its notes exactly as they are.</td><td><span class="up">Taps 0.000 → 0.311</span>, every other score unchanged</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <p class="faint">Charting 2 (Nov 17) also tidied tempo maps: bar 1 stays put, songs played to a click get one steady tempo, and the lead-in blip is gone.</p>
-</section>
-
-<section>
-  <div class="sec-head"><h2>Training data and experiments</h2></div>
-  <div class="twocol">
-    <div class="card">
-      <h3 style="margin-bottom:12px">Human charts learned from</h3>
+<section id="data">
+  <h2>Human charts learned from</h2>
+  <div class="cols">
+    <div class="card scroll">
       <table>
         <thead><tr><th>Set</th><th class="num">Songs</th><th class="num">Bass</th><th class="num">Drums</th></tr></thead>
         <tbody>
           <tr><td>v1 · Oct 24</td><td class="num">786</td><td class="num">252</td><td class="num">232</td></tr>
           <tr><td>v2 · Oct 25</td><td class="num">790</td><td class="num">734</td><td class="num">248</td></tr>
-          <tr><td>v3 · Oct 24–Nov 17</td><td class="num">790</td><td class="num">734</td><td class="num">611</td></tr>
-          <tr><td><b>v4 · now</b></td><td class="num"><b>959</b></td><td class="num"><b>749</b></td><td class="num"><b>697</b></td></tr>
-          <tr><td><b>v5 · + Chorus Encore</b> (being prepared)</td><td class="num"><b>3,427</b></td><td class="num">to count</td><td class="num">to count</td></tr>
+          <tr><td>v3 · Nov 17</td><td class="num">790</td><td class="num">734</td><td class="num">611</td></tr>
+          <tr><td>v4 · Dec 11</td><td class="num">959</td><td class="num">749</td><td class="num">697</td></tr>
+          <tr><td><b>v5 · run 17</b></td><td class="num"><b>3,288</b></td><td class="num"><b>~2,950</b></td><td class="num"><b>~2,800</b></td></tr>
         </tbody>
       </table>
-      <p class="faint" style="margin-top:12px">v3 added five-lane drum charts converted to four lanes. v4 adds 190 charts from the last month, including .chart files and 27,133 tapped guitar notes. v5 adds 2,468 official game charts (mostly Harmonix and Neversoft, the same style as most of the library) from Chorus Encore that the library doesn't have, kept on another drive as training-only songs: they never appear in the game. Songs whose title matches a check or test song are left out, so scores stay comparable. Only human charts are used: the app's own charts are never training data.</p>
     </div>
     <div class="card">
-      <h3 style="margin-bottom:12px">Tried, and not kept</h3>
       <ul class="list">
-        <li><b>Song-wide pitch profile</b><span>Telling the model the song's range made guitar and bass slightly worse.</span></li>
-        <li><b>Extra weight on fast runs and solos</b><span>Exact frets dropped from 0.233 to 0.221.</span></li>
-        <li><b>Stereo guitar input</b><span>+0.005 exact frets: too small to be worth slower charting.</span></li>
-        <li><b>Higher-quality and BS-RoFormer drum input</b><span>Right-pad F1 fell (0.772 → 0.746 on BS-RoFormer stems).</span></li>
-        <li><b>Choosing the chord part or the riff per bar</b><span>Run 10: it chose correctly 84% of the time but charts came out the same (0.281 vs 0.283). Even perfect choices would only lift timing from 0.857 to 0.860.</span></li>
-        <li><b>Guitar and bass retrained on the bigger set, guitar with taps</b><span>Run 11: guitar found taps (0.158 F1) but its notes got worse (exact frets 0.245 vs 0.264), and bass came out even (0.462 vs 0.472).</span></li>
-        <li><b>Drums on the bigger network</b><span>Run 12: the network that lifted guitar the most scored 0.750 on drums against 0.765 for the smaller one.</span></li>
-        <li><b>Rhythm guitar from 25 charts</b><span>Run 13: tuning Blaze on rhythm parts lifted timing (0.797 → 0.818) but not frets (0.357 → 0.349). Copying the lead chart (0.556) is still the better rhythm part.</span></li>
-        <li><b>Note-by-note writer, first try</b><span>Run 14: 0.255 exact frets against Blaze's 0.264. It learned from what Blaze heard on its own training songs, where Blaze is right far more often (64% vs 48%), so it learned to copy Blaze. Run 15 does it properly.</span></li>
+        <li><b>Only human charts</b><span>The app's own charts are never training data, except moments you fixed or confirmed yourself.</span></li>
+        <li><b>The Encore songs</b><span>2,329 official game charts the library doesn't have, mostly Harmonix and Neversoft. They live on S: for training only and never show up in the game or on the Deck.</span></li>
+        <li><b>Fair tests</b><span>Test and check songs are always the library's own, and any Encore song with the same title is left out, so scores stay comparable.</span></li>
       </ul>
     </div>
   </div>
 </section>
 
-<section>
-  <div class="card now">
-    <span class="tag">New in the app</span>
-    <h2>Tell it what's wrong, in your own words</h2>
-    <p class="muted">In the note highway, "Describe a section" takes a sentence like "the chorus at 1:40 is way too busy, too many notes between the chords". The app finds the place, works out what's wrong, and charts just that stretch again so you can hear it before you keep it. Guitar now charts tap notes, the app uses the whole screen on big monitors, and the library can shelve, tidy and skip duplicates.</p>
-    <div class="hopes">
-      <div><b>Describe a section</b><span>Fewer notes, notes between chords, chord size, holds or melody. Try it, then More or Less, Undo, or keep it.</span></div>
-      <div><b>Drag to move</b><span>Drag a note to another fret or a little earlier or later, on top of tapping to fix.</span></div>
-      <div><b>Every fix teaches</b><span>Kept sections and fixes are moments you checked, saved so the models can learn your taste.</span></div>
-    </div>
+<section id="app">
+  <h2>How a chart gets made</h2>
+  <ol class="flow">
+    <li><b>Find</b><span>Search by name, paste a YouTube link, or upload a file.</span></li>
+    <li><b>Split</b><span>BS-RoFormer separates guitar, bass, drums and vocals.</span></li>
+    <li><b>Write</b><span>The models place the notes; Whisper writes the lyrics.</span></li>
+    <li><b>Tidy</b><span>Beat grid, repeats charted alike, then Hard to Easy.</span></li>
+    <li><b>Review</b><span>Watch it on the note highway in Staging.</span></li>
+    <li><b>Play</b><span>Publish to Quickplay; it syncs to the Deck.</span></li>
+  </ol>
+  <div class="feat">
+    <div class="card"><h3>Making charts</h3><ul>
+      <li><b>Search first:</b> community charts, song details and YouTube in one search</li>
+      <li><b>Suggested songs</b> every week, with clips to hear first</li>
+      <li><b>Queue with votes</b> so friends pick what charts next</li>
+      <li><b>Every difficulty</b> cut down from Expert the way human charters do it</li>
+      <li><b>Vocals</b> with pitched notes, lyrics and phrases</li>
+      <li><b>Repeats charted alike</b>, difficulty ratings, only the parts a song has</li>
+      <li><b>No duplicates:</b> checks the game, shelf, Staging and queue first</li>
+    </ul></div>
+    <div class="card"><h3>Fixing charts</h3><ul>
+      <li><b>Describe a section</b> in plain words ("the chorus is too busy") and hear the fix before keeping it</li>
+      <li><b>Tap or drag to fix</b> single notes on the note highway</li>
+      <li><b>Checks</b> flag spots the models weren't sure of</li>
+      <li><b>Rechart</b> one song Cleaner or Busier; <b>Update charts</b> remakes songs behind today's models</li>
+      <li><b>Play ratings</b> tune how future charts are made</li>
+    </ul></div>
+    <div class="card"><h3>The library</h3><ul>
+      <li><b>Staging, then Quickplay:</b> new charts wait until you publish them</li>
+      <li><b>Tidy:</b> fixes names, finds duplicates, fetches album art</li>
+      <li><b>The shelf:</b> songs you never play leave the game but stay to learn from</li>
+      <li><b>Version records</b> on every chart</li>
+    </ul></div>
+    <div class="card"><h3>Backstage and scores</h3><ul>
+      <li><b>Join from a phone</b> with a QR code; installs like an app</li>
+      <li><b>Profiles, bands, gigs</b> and tonight's setlist</li>
+      <li><b>YARG scores import themselves</b> from the PC and the Deck</li>
+      <li><b>Top performances</b> per instrument and difficulty</li>
+    </ul></div>
   </div>
 </section>
 
-<section>
-  <div class="sec-head"><h2>What's next</h2><p class="muted">Guitar frets are the biggest gap: Blaze gets 0.26–0.28 exact frets where two humans agree about 0.52. The plan goes after that from every side: better ears, far more charts, then everything retrained on them. Training runs still go one at a time on the graphics card.</p></div>
-  <div class="road">
-    <div class="active"><div><b>Better ears: a pre-trained music model (run 16)</b><span>MERT, a free model trained on a huge amount of music, now listens to every guitar track (all 1,813 heard this morning) and Blaze trains again with what it hears next to its own input. Expected: a small real gain in frets (about 0.50–0.52 on the check songs, from 0.495), timing about the same. Results this evening.</span></div><em>Training now</em></div>
-    <div class="active"><div><b>More human charts (run 17)</b><span>2,468 official game charts from Chorus Encore are downloading, about 30 GB. Tonight their own guitar, bass and drum tracks become training files, then each full mix is separated the way the app hears songs: about 28 hours on the graphics card, paused whenever it's needed for gaming. Takes training from 860 songs to about 3,300, likely the biggest gain of all.</span></div><em>Downloading, then tonight</em></div>
-    <div><div><b>Retrain every part on the bigger set</b><span>Blaze (with the better ears if they win), Quake and Thunder on about 3.5× the songs, with longer runs (about 14–18 hours each). Songs whose charts don't line up with their audio are found and dropped after the first run.</span></div><em>After run 17</em></div>
-    <div><div><b>Note-by-note writer, done properly (run 15)</b><span>Four copies of Blaze, each trained without a quarter of the songs, so the writer learns from what Blaze hears on songs it doesn't know. Paused after starting, to be redone on top of the best Blaze and the bigger set.</span></div><em>Paused, comes back after</em></div>
-    <div><div><b>A pitch transcriber as a helper</b><span>Spotify's Basic Pitch turns audio into played notes with pitches. Feeding those to Blaze and the writer could help frets follow the melody. A quick side test.</span></div><em>Next free slot</em></div>
-    <div><div><b>One model from audio to the whole chart</b><span>A rebuild that writes the chart straight from the audio, timing and frets together. The biggest possible upside, but it needs the most data: with about 3,400 charts it becomes worth trying.</span></div><em>Later</em></div>
-    <div><div><b>Learn from your fixes and section notes</b><span>Moments you fixed or checked, and sections you described and kept, become training data once there are a few hundred.</span></div><em>As fixes add up</em></div>
-    <div><div><b>Full-band play test</b><span>Play drums and vocals on RockWizard charts, rate them, and fix drum notes with tap-to-fix.</span></div><em>When the gear arrives</em></div>
-    <div><div><b>Keys</b><span>A keyboard part for songs with piano or synth. 52 human charts in the library, and many of the new Rock Band charts have keys too.</span></div><em>Planned</em></div>
-  </div>
-  <div class="twocol">
-    <div class="card">
-      <h3 style="margin-bottom:12px">App features planned</h3>
-      <ul class="list">
-        <li><b>Hammer-ons and taps from section notes</b><span>"Too many hammer-ons here" is saved but can't change the chart yet.</span></li>
-        <li><b>Better vocal timing</b><span>Words now land 0.09 s later, so 56% of syllables start within 0.1 s of the human's, up from 50%. About a third of the singing charted still isn't in the human chart.</span></li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3 style="margin-bottom:12px">Later</h3>
-      <ul class="list">
-        <li><b>Project folder</b><span>A new name for the project folder.</span></li>
-      </ul>
-    </div>
-  </div>
-</section>
+<footer>Scores come from the training logs (data/v3/run.log and the compare logs); vocals from train.eval_vocals on Dec 14. Run 17's bar comes from train/progress.py, which reads the same logs. Test songs never take part in training or tuning.</footer>
+</main>
 
-<footer>Model numbers come from the app's training logs (data/v3/run.log and the compare logs) as of Dec 11, 2026; vocals from train.eval_vocals as of Dec 14; runs 13 and 14, runs 16 and 17 and the plans as of Dec 15. Test songs never take part in training or tuning.</footer>
-</div>
+<script id="run-data" type="application/json">{"run": "Run 17", "updated": "Wed Dec 16, 10:11 AM", "updated_ts": 1797433877, "state": "running", "pct": 0.0518, "eta": "Sat Dec 19, around 1 PM", "hours_left": 75.2, "steps": [{"id": "encore_unpack", "part": "Prep", "label": "Unpack the Encore songs", "state": "done", "pct": 1.0, "detail": "", "hours": 0.15}, {"id": "encore_index", "part": "Prep", "label": "Add them to the song list", "state": "done", "pct": 1.0, "detail": "", "hours": 0.15}, {"id": "encore_feats_own", "part": "Prep", "label": "Training files from their own tracks", "state": "done", "pct": 1.0, "detail": "", "hours": 0.4}, {"id": "encore_mert_own", "part": "Prep", "label": "Better ears listen to those tracks", "state": "done", "pct": 1.0, "detail": "", "hours": 0.5}, {"id": "encore_separate", "part": "Prep", "label": "Split each song into instruments", "state": "running", "pct": 0.1136, "detail": "265 of 2,333 songs", "hours": 25.3}, {"id": "encore_feats_sep", "part": "Prep", "label": "Training files from the split tracks", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.7}, {"id": "encore_mert_sep", "part": "Prep", "label": "Better ears listen to the split tracks", "state": "waiting", "pct": 0.0, "detail": "", "hours": 1.0}, {"id": "r17_train_blaze", "part": "Guitar", "label": "Train Blaze, plain", "state": "waiting", "pct": 0.0, "detail": "", "hours": 16.7}, {"id": "r17_calibrate_blaze", "part": "Guitar", "label": "Tune its note thresholds", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_train_blaze_ears", "part": "Guitar", "label": "Train Blaze with better ears", "state": "waiting", "pct": 0.0, "detail": "", "hours": 16.7}, {"id": "r17_calibrate_blaze_ears", "part": "Guitar", "label": "Tune its note thresholds", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_compare_blaze_vs_31", "part": "Guitar", "label": "Score plain Blaze against Blaze 3.1", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.4}, {"id": "r17_compare_ears", "part": "Guitar", "label": "Score plain against better ears", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.4}, {"id": "r17_pick_ears", "part": "Guitar", "label": "Pick the winner", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.01}, {"id": "r17_tap", "part": "Guitar", "label": "Add tap notes to the winner", "state": "waiting", "pct": 0.0, "detail": "", "hours": 1.5}, {"id": "r17_compare_blaze_app", "part": "Guitar", "label": "Score it against the app's Blaze 3.2", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.4}, {"id": "r17_mert_bass_fit", "part": "Bass", "label": "Better ears for bass (only if they won)", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_mert_bass_extract", "part": "Bass", "label": "Better ears listen to the bass tracks", "state": "waiting", "pct": 0.0, "detail": "", "hours": 1.2}, {"id": "r17_train_quake", "part": "Bass", "label": "Train Quake", "state": "waiting", "pct": 0.0, "detail": "", "hours": 7.1}, {"id": "r17_calibrate_quake", "part": "Bass", "label": "Tune its note thresholds", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.2}, {"id": "r17_compare_quake", "part": "Bass", "label": "Score it against the app's Quake 2.2", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_train_thunder", "part": "Drums", "label": "Train Thunder", "state": "waiting", "pct": 0.0, "detail": "", "hours": 4.4}, {"id": "r17_compare_thunder", "part": "Drums", "label": "Score it against the app's Thunder 2.0", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}]}</script>
+<script>
+{
+const esc = v => String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const pc = x => Math.round(x * 100);
+
+/* ---- run progress ---- */
+let shown = JSON.parse(document.getElementById("run-data").textContent);
+const words = { running: "Running", paused: "Paused", failed: "Stopped: needs a look", done: "Finished", waiting: "Waiting" };
+function drawRun(d) {
+  shown = d;
+  const p = pc(d.pct || 0);
+  document.getElementById("run-pct").innerHTML = `${p}%<small>of run 17</small>`;
+  const bar = document.getElementById("run-bar");
+  bar.firstElementChild.style.width = p + "%";
+  bar.setAttribute("aria-valuenow", p);
+  const st = document.getElementById("run-state");
+  st.className = "state " + (d.state || "running");
+  st.textContent = words[d.state] || d.state;
+  const hrs = d.hours_left, left = hrs > 36 ? `about ${Math.round(hrs / 24 * 2) / 2} days left` : `about ${Math.round(hrs)} hours left`;
+  document.getElementById("run-eta").textContent = [d.state === "running" && d.eta ? `Done ${d.eta.replace(", around", " around")} · ${left}` : "", `Updated ${d.updated}`].filter(Boolean).join(" · ");
+  const parts = [];
+  for (const s of d.steps || []) {
+    let g = parts.find(x => x.name === s.part);
+    if (!g) parts.push(g = { name: s.part, steps: [] });
+    g.steps.push(s);
+  }
+  document.getElementById("run-parts").innerHTML = parts.map(g => {
+    const n = g.steps.reduce((a, s) => a + (s.hours || 1), 0), done = g.steps.reduce((a, s) => a + (s.pct || 0) * (s.hours || 1), 0);
+    return `<div class="part"><div class="part-head"><span>${esc(g.name)}</span><span class="num">${pc(done / n)}%</span></div>
+      <div class="bar"><i style="width:${pc(done / n)}%"></i></div>
+      <ol>${g.steps.map(s => `<li class="${esc(s.state)}"><div>${esc(s.label)}${s.state === "running" || s.state === "paused" ?
+        `<em>${esc(s.detail || "")}${s.detail ? " · " : ""}${pc(s.pct || 0)}%</em><div class="bar"><i style="width:${pc(s.pct || 0)}%"></i></div>` : ""}</div></li>`).join("")}</ol></div>`;
+  }).join("");
+}
+drawRun(shown);
+(async () => {
+  try {
+    if (!window.claude || !window.claude.use) return;
+    const db = await window.claude.use("db");
+    if (!db) return;
+    db.doc("progress/run17").onSnapshot(s => {
+      if (s.exists) { const d = s.data(); if ((d.updated_ts || 0) >= (shown.updated_ts || 0)) drawRun(d); }
+    }, () => {});
+  } catch (e) { /* the page keeps the numbers it was published with */ }
+})();
+
+/* ---- models ---- */
+const M = {
+  guitar: {
+    title: "Blaze 3.2", measure: "exact frets F1", score: 0.281, ceil: 0.516,
+    facts: [["Notes at the right time", "0.885"], ["Holds", "0.728"], ["Taps", "0.311"], ["Way to the ceiling", "54%"]],
+    rows: [
+      ["Blaze 2.0", "Oct 25", 0.193, "Learns from separated guitar stems."],
+      ["Blaze 2.1", "Oct 26", 0.194, "Follows the melody: each note moves up, stays or moves down."],
+      ["Blaze 2.2", "Oct 26", 0.233, "Learns how many frets each note has."],
+      ["Blaze 3.0", "Nov 9", 0.271, "A much bigger network that spots repeated riffs."],
+      ["Blaze 3.1", "Nov 10", 0.281, "Hears the cleaner BS-RoFormer guitar stem. Holds tuned Nov 17: 0.528 → 0.728."],
+      ["Blaze 3.2", "Dec 14", 0.281, "Adds tap notes (0 → 0.311) on top of 3.1; every other score the same."],
+    ],
+    next: "Plain against better ears, both on 3.4× the songs. On run 17's larger test set Blaze 3.1 scores 0.264, so that's the number to beat.",
+    note: "Blaze 1.0 and 1.1 (Oct 24) came before this test set. Blaze Busy 1.0 is a side model for Rechart's Busier style.",
+  },
+  bass: {
+    title: "Quake 2.2", measure: "exact frets F1", score: 0.476, ceil: 0.647,
+    facts: [["Notes at the right time", "0.905"], ["Melody shape", "0.928"], ["Way to the ceiling", "74%"]],
+    rows: [
+      ["Quake 2.0", "Oct 25", 0.455, "Learns from 734 songs instead of 252."],
+      ["Quake 2.1", "Oct 26", 0.455, "Follows the melody: shape 0.850 → 0.909, holds 0.584 → 0.676."],
+      ["Quake 2.2", "Nov 17", 0.476, "Hears the BS-RoFormer bass stem (0.463 → 0.476 on the same songs)."],
+    ],
+    next: "Quake on 3.4× the songs, with better ears only if they win for guitar.",
+    note: "Quake 1.0 and 1.1 (Oct 24) learned from only 252 bass charts, before this test set.",
+  },
+  drums: {
+    title: "Thunder 2.0", measure: "right pad F1", score: 0.772, ceil: 0.851,
+    facts: [["Any hit at the right time", "0.903"], ["Way to the ceiling", "91%"]],
+    tries: [
+      ["Five-lane charts", "Oct 25", 0.819, 0.809, 13, "Also learned from five-lane charts converted to four lanes."],
+      ["Cleaner stem", "Oct 27", 0.818, 0.813, 12, "Heard a higher-quality Demucs drum stem."],
+      ["RoFormer stem", "Nov 17", 0.772, 0.746, 31, "Heard the BS-RoFormer drum stem, the separator guitar and bass use."],
+      ["Bigger network", "Nov 20", 0.765, 0.750, 37, "Run 12: the network that lifted guitar the most."],
+    ],
+    next: "Thunder on 3.4× the songs: the first drum model with far more data, not just a new setting.",
+    note: "Thunder 2.0 has been in the app since Oct 25. Nothing tried since has beaten it.",
+  },
+  vocals: {
+    title: "Vocals", measure: "on pitch", big: "91%",
+    facts: [["Test songs", "29"], ["Scored", "Dec 14"]],
+    bars: [["On pitch", 0.91, "Any octave, within a semitone, while both charts have singing."],
+      ["Words matching", 0.77, "Words that match the human chart's."],
+      ["Charted singing that's real", 0.65, "The rest is singing the human chart doesn't have."],
+      ["Syllables within 0.1 s", 0.56, "Up from 50% after words moved 0.09 s later."]],
+    note: "Vocals aren't a trained model yet: Whisper and pitch tracking write them. No human ceiling has been measured.",
+  },
+};
+
+function track(v, max, ceil, cls) {
+  return `<div class="track"><i class="${cls || ""}" style="width:${(v / max * 100).toFixed(1)}%"></i>${ceil ? `<u style="left:${(ceil / max * 100).toFixed(1)}%"></u>` : ""}</div>`;
+}
+function drawModel(k) {
+  const m = M[k], max = m.ceil ? m.ceil * 1.08 : 1;
+  const head = `<div class="head"><h3>${m.title} · in the app</h3>
+    <div class="score num">${m.big || m.score.toFixed(3)} <small>${m.ceil ? "of " + m.ceil.toFixed(3) : ""}</small></div>
+    ${m.ceil ? `<div class="bar"><i style="width:${pc(m.score / m.ceil)}%"></i></div>` : ""}
+    <dl><dt>Measure</dt><dd>${m.measure}</dd>${m.ceil ? `<dt>Two humans agree</dt><dd>${m.ceil.toFixed(3)}</dd>` : ""}${m.facts.map(f => `<dt>${f[0]}</dt><dd>${f[1]}</dd>`).join("")}</dl>
+    <p class="small">${m.note}</p></div>`;
+  let body = "";
+  if (m.rows) {
+    body = m.rows.map(r => `<div class="row"><b>${r[0]}<span>${r[1]}</span></b>${track(r[2], max, m.ceil)}<span class="num">${r[2].toFixed(3)}</span><p>${r[3]}</p></div>`).join("") +
+      `<div class="row"><b>Run 17<span>about Sat Dec 19</span></b>${track(m.score, max, m.ceil, "next")}<span class="num">?</span><p>${m.next}</p></div>`;
+    body = `<div class="legend"><span>${m.measure}</span><span class="ceil">human ceiling ${m.ceil.toFixed(3)}</span></div>` + body;
+  } else if (m.tries) {
+    const most = 0.03;
+    body = `<h3>Every try lost to Thunder 2.0</h3>
+      <p class="small" style="margin-bottom:4px">Each try against Thunder 2.0 on the same test songs. The red bar is how much right-pad F1 it lost; a full bar is 0.03.</p>` +
+      m.tries.map(r => `<div class="row"><b>${r[0]}<span>${r[1]}</span></b><div class="delta"><i style="width:${((r[2] - r[3]) / most * 100).toFixed(1)}%"></i></div><span class="num lost">−${(r[2] - r[3]).toFixed(3)}</span><p>${r[5]} ${r[2].toFixed(3)} → ${r[3].toFixed(3)} on ${r[4]} songs.</p></div>`).join("") +
+      `<div class="row"><b>Run 17<span>about Sat Dec 19</span></b><div class="delta next"></div><span class="num">?</span><p>${m.next}</p></div>`;
+  } else {
+    body = m.bars.map(r => `<div class="row"><b>${r[0]}</b>${track(r[1], 1)}<span class="num">${pc(r[1])}%</span><p>${r[2]}</p></div>`).join("");
+  }
+  document.getElementById("model").innerHTML = head + `<div class="hist">${body}</div>`;
+}
+const tabs = [...document.querySelectorAll(".tabs button")];
+function pick(k, focus) {
+  tabs.forEach(b => { const on = b.id === "tab-" + k; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
+  drawModel(k);
+  try { localStorage.setItem("rw-doc-tab", k); } catch (e) {}
+}
+tabs.forEach((b, i) => {
+  b.addEventListener("click", () => pick(b.id.slice(4)));
+  b.addEventListener("keydown", e => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length].id.slice(4), true); }
+  });
+});
+let start = "guitar";
+try { start = localStorage.getItem("rw-doc-tab") || "guitar"; } catch (e) {}
+pick(M[start] ? start : "guitar");
+}
+</script>
 </body>
 </html>
