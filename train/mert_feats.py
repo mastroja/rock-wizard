@@ -3,6 +3,8 @@
   python -m train.mert_feats fit       PCA of two layer groups on 60 training songs (data/v3/mert/pca.npz)
   python -m train.mert_feats extract   every guitar song: its own guitar stem ('clean') and the
                                        BS-RoFormer stem ('sw'), as data/v3/mert/<id>_<src>.npy
+  ... --inst bass                      the same for bass: data/v3/mert_bass/ (--ext mert_bass), with
+                                       its own PCA (data/v3/mert/pca_bass.npz)
 
 Each file is (frames, DIMS) float16 on the spectrogram's own frames (features.FPS), exactly as many
 frames as that song's guitar_hr spectrogram file, so the two line up window for window. Two groups of
@@ -20,32 +22,35 @@ from chc import features, mert
 from . import data
 from .make_features import load_stem
 
-GROUPS = [list(range(5, 13)), list(range(13, 21))]
+GROUPS = mert.GROUPS
 PCS = 256
 DIMS = PCS * len(GROUPS)
 DIR = data.V3 / "mert"
+# instrument -> (spectrogram kind the files line up with, ext name for --ext, PCA file)
+INST = {"guitar": ("guitar_hr", "mert", "pca.npz"), "bass": ("bass_hr", "mert_bass", "pca_bass.npz")}
 KIND = "guitar_hr"
 
 
-def jobs(layout, split=None):
-    """[(song, src, audio paths, spectrogram path, output path)] for songs with a guitar chart."""
+def jobs(layout, split=None, inst="guitar"):
+    """[(song, src, audio paths, spectrogram path, output path)] for songs with a chart for inst."""
+    kind, ext, _ = INST[inst]
     out = []
     for i, s in enumerate(layout.index()):
-        if "guitar" not in s["notes"] or (split and data.split_of(s) != split):
+        if inst not in s["notes"] or (split and data.split_of(s) != split):
             continue
         sid = data.song_id(s)
-        clean = layout.clean(i, s, KIND)
-        if "guitar" in s["stems"] and clean.exists():
-            out.append((s, "clean", list(s["stems"]["guitar"]), clean, data.ext_path(s, "clean", "mert")))
-        sw = data.root(s) / "stems" / sid / "sw_guitar.flac"
-        spec = data.root(s) / "feats" / f"{sid}_sw_{KIND}.npy"
+        clean = layout.clean(i, s, kind)
+        if inst in s["stems"] and clean.exists():
+            out.append((s, "clean", list(s["stems"][inst]), clean, data.ext_path(s, "clean", ext)))
+        sw = data.root(s) / "stems" / sid / f"sw_{inst}.flac"
+        spec = data.root(s) / "feats" / f"{sid}_sw_{kind}.npy"
         if sw.exists() and spec.exists():
-            out.append((s, "sw", [str(sw)], spec, data.ext_path(s, "sw", "mert")))
+            out.append((s, "sw", [str(sw)], spec, data.ext_path(s, "sw", ext)))
     return out
 
 
-def fit(model, layout, n_songs=60):
-    todo = [j for j in jobs(layout, "train") if j[1] == "sw"]
+def fit(model, layout, n_songs=60, inst="guitar"):
+    todo = [j for j in jobs(layout, "train", inst) if j[1] == "sw"]
     rng = np.random.default_rng(0)
     todo = [todo[k] for k in rng.choice(len(todo), min(n_songs, len(todo)), replace=False)]
     sums = [np.zeros(mert.D) for _ in GROUPS]
@@ -71,17 +76,15 @@ def fit(model, layout, n_songs=60):
         out[f"scale{g}"] = (1 / np.sqrt(np.maximum(vals[order], 1e-8))).astype(np.float32)
         print(f"group {g}: top {PCS} components keep {vals[order].sum() / vals.sum():.1%} of the variance", flush=True)
     DIR.mkdir(parents=True, exist_ok=True)
-    np.savez(DIR / "pca.npz", **out, groups=np.array([str(x) for x in GROUPS]))
+    np.savez(DIR / INST[inst][2], **out, groups=np.array([str(x) for x in GROUPS]))
 
 
-def reduce(hs, pca) -> np.ndarray:
-    return np.concatenate([((h - pca[f"mean{g}"]) @ pca[f"comps{g}"]) * pca[f"scale{g}"]
-                           for g, h in enumerate(hs)], 1)
+reduce = mert.reduce
 
 
-def extract(model, layout):
-    pca = dict(np.load(DIR / "pca.npz"))
-    todo = [j for j in jobs(layout) if not j[4].exists()]
+def extract(model, layout, inst="guitar"):
+    pca = dict(np.load(DIR / INST[inst][2]))
+    todo = [j for j in jobs(layout, inst=inst) if not j[4].exists()]
     print(f"{len(todo)} stems to hear", flush=True)
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=4) as ex:
@@ -99,17 +102,18 @@ def extract(model, layout):
             if data.paused():
                 print("paused", flush=True)
                 sys.exit(3)
-    print(f"heard {len(todo)} stems -> {DIR}", flush=True)
+    print(f"heard {len(todo)} stems -> {INST[inst][1]}", flush=True)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["fit", "extract"])
+    ap.add_argument("--inst", choices=list(INST), default="guitar")
     args = ap.parse_args()
     model = mert.load()
     layout = data.Layout("v3", "sw")
     DIR.mkdir(parents=True, exist_ok=True)
-    fit(model, layout) if args.what == "fit" else extract(model, layout)
+    fit(model, layout, inst=args.inst) if args.what == "fit" else extract(model, layout, args.inst)
 
 
 if __name__ == "__main__":

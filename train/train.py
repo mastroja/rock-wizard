@@ -307,7 +307,7 @@ def main():
     ap.add_argument("--tap", action="store_true", help="also learn which notes are taps (guitar/bass)")
     ap.add_argument("--part", action="store_true",
                     help="also learn, per bar, whether the real chart plays the chord part or the riff (needs --size)")
-    ap.add_argument("--ext", choices=["mert"], default=None,
+    ap.add_argument("--ext", choices=["mert", "mert_bass"], default=None,
                     help="also read what a pre-trained music model hears (train.mert_feats)")
     ap.add_argument("--init", default=None, help="start from this model's weights (fine-tuning)")
     ap.add_argument("--index", default=None, help="another song list than the data layout's (train.rhythm)")

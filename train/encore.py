@@ -7,9 +7,10 @@ library doesn't have, kept on another drive as training-only songs (never in the
   python -m train.encore index      read the charts -> index_encore.json, and the library's songs plus
                                     these as data/v3/index_plus.json (Encore songs are always "train")
 
-Everything lives under ROOT: downloads/ (the .sng files: the compact master copy), songs/ (unpacked
-audio and charts, which can be deleted once the training files are built), and v3/ (stems/, feats/,
-mert/ for these songs, the same layout as data/v3: each song's "v3" field points there).
+Everything lives under ROOT: downloads/ (the .sng files, sent to the Recycle Bin once unpacked:
+"download" would fetch them again), songs/ (unpacked audio and charts: the copy that is kept, since
+separating again needs the audio and indexing needs the charts), and v3/ (stems/, feats/, mert/ for
+these songs, the same layout as data/v3: each song's "v3" field points there).
 
 A song is left out when the library has it already (same artist and title), and also when only the
 title matches one of the library's val or test songs, so no test song is learned from another chart.

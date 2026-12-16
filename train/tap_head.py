@@ -41,12 +41,12 @@ def settings_of(path: Path, ck: dict) -> dict:
     return out
 
 
-def decoded(model, rows, layout, kind, settings, device):
+def decoded(model, rows, layout, kind, settings, device, ext=None):
     """Once per song, what doesn't change while the head learns: its features, which of the
     model's notes match a real note, and whether that real note is a tap."""
     out = []
     for i, s in rows:
-        feats = np.load(layout.dm(i, s, kind))
+        feats = data.load_feats(layout, i, s, kind, ext)
         prob = cnn.predict(model, feats, device)
         notes = ml.decode_fretted(data.base(kind), prob, **settings)
         times = np.array([n[0] for n in notes])
@@ -99,7 +99,8 @@ def main():
         train.WIN = base.get("win", 1024)
 
     model = cnn.NoteNet(kind, base["hidden"], base["state"]["out.weight"].shape[0], base.get("context", False),
-                        base.get("down", cnn.DOWN), base.get("layers", 0), base.get("wide", 1), HEAD)
+                        base.get("down", cnn.DOWN), base.get("layers", 0), base.get("wide", 1), HEAD,
+                        base.get("ext_dim", 0))
     missing, unexpected = model.load_state_dict(base["state"], strict=False)
     if unexpected or any(not k.startswith("tap_head.") for k in missing):
         raise SystemExit(f"{base_path} doesn't fit: {missing} {unexpected}")
@@ -114,22 +115,29 @@ def main():
     test = [(i, s) for i, s in enumerate(index) if data.base(kind) in s["notes"] and data.split_of(s) == "test"
             and layout.dm(i, s, kind).exists()]
     has = lambda rows: [x for x in rows if len(data.taps(x[1], kind))]
+    ext = base.get("ext")  # a better-ears base model also needs what MERT heard, for every song used
+    if ext:
+        heard = lambda rows, src: [(i, s) for i, s in rows if data.ext_path(s, src, ext).exists()]
+        clean, dm = heard(clean, "clean"), heard(dm, layout.dm_src)
+        val_dm, test = heard(val_dm, layout.dm_src), heard(test, layout.dm_src)
     if args.smoke:
         clean, dm, val_dm, test = has(clean)[:2], has(dm)[:2], has(val_dm)[:1], has(test)[:1]
     print(f"{len(clean)} original-stem + {len(dm)} {layout.dm_src}-stem train songs "
           f"({len(has(dm))} with taps), {len(val_dm)} val, {len(test)} test", flush=True)
     n_ch = base["state"]["out.weight"].shape[0] + 1
-    bank = lambda items, path: Bank(kind, items, path, n_ch, pitch_aug=base.get("pitch_aug", 0), tap=True)
+    def bank(items, path, src):
+        heard = (lambda i, s: data.ext_path(s, src, ext)) if ext else None
+        return Bank(kind, items, path, n_ch, pitch_aug=base.get("pitch_aug", 0), tap=True, ext=heard)
     banks, weights = [], []
-    for items, path, share in ((clean, layout.clean, 0.4), (dm, layout.dm, 0.6)):
+    for items, path, src, share in ((clean, layout.clean, "clean", 0.4), (dm, layout.dm, layout.dm_src, 0.6)):
         for rows, part in ((items, 1 - TAPPED_SHARE), (has(items), TAPPED_SHARE)):
             if rows:
-                banks.append(bank(rows, path))
+                banks.append(bank(rows, path, src))
                 weights.append(share * part)
     weights = np.array(weights) / sum(weights)
 
     settings = settings_of(base_path, base)
-    val = decoded(model, val_dm, layout, kind, settings, device)
+    val = decoded(model, val_dm, layout, kind, settings, device, ext)
     print(f"val: {sum(len(p) for _, p in val)} matched notes, {sum(t for _, p in val for _, t in p)} of them taps", flush=True)
 
     rng = np.random.default_rng(0)
@@ -201,7 +209,7 @@ def main():
     ck = torch.load(out, map_location=device, weights_only=False)
     model = cnn.from_checkpoint(ck, device)
     thr = ck["decode"]["tap"]
-    p, r, f = tap_scores(model, decoded(model, test, layout, kind, settings, device), device)[thr]
+    p, r, f = tap_scores(model, decoded(model, test, layout, kind, settings, device, ext), device)[thr]
     print(f"TEST ({len(test)} songs) tap threshold {thr}: P {p:.3f} R {r:.3f} F1 {f:.3f}")
     print(f"FINAL best val tap F1 {best_f:.3f} -> {out}", flush=True)
 

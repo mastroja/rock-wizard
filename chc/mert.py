@@ -163,3 +163,31 @@ def to_frames(h: np.ndarray, n: int, fps: float) -> np.ndarray:
         return np.repeat(h[:1], n, 0)
     w = np.clip((dst - src[j]) / (src[j + 1] - src[j]), 0, 1)[:, None]
     return (h[j] * (1 - w) + h[j + 1] * w).astype(np.float32)
+
+
+# What the note models were trained with (train.mert_feats): two layer groups, each brought down
+# to 256 numbers by a PCA fitted on training songs and scaled to unit variance.
+GROUPS = [list(range(5, 13)), list(range(13, 21))]
+PCA = DIR.parent / "pca.npz"
+PCA_FOR = {"mert": PCA, "mert_bass": DIR.parent / "pca_bass.npz"}  # the model file's "ext" -> its PCA
+
+
+def reduce(hs, pca) -> np.ndarray:
+    return np.concatenate([((h - pca[f"mean{g}"]) @ pca[f"comps{g}"]) * pca[f"scale{g}"]
+                           for g, h in enumerate(hs)], 1)
+
+
+def song_features(wave: np.ndarray, sr: int, n: int, fps: float, device=None, ext: str = "mert") -> np.ndarray:
+    """What a note model trained with --ext mert gets next to its spectrogram: (n frames at fps,
+    512) float32, for a whole stem. The music model is loaded for this and let go afterwards, so it
+    doesn't keep graphics memory while the app waits (training may need it)."""
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    pca = dict(np.load(PCA_FOR[ext]))
+    model = load(device, torch.float16 if device == "cuda" else torch.float32)
+    try:
+        h = reduce(hear(model, wave, sr, GROUPS, device), pca)
+    finally:
+        del model
+        if device == "cuda":
+            torch.cuda.empty_cache()
+    return to_frames(h, n, fps).astype(np.float16).astype(np.float32)  # same rounding as the training files

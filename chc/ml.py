@@ -41,12 +41,12 @@ def load(kind: str, device=None):
             fkind = kind
         n_out = ck.get("n_out") or ck["state"]["out.weight"].shape[0]  # older models have 5 outputs
         m = nn.NoteNet(fkind, ck.get("hidden", 128), n_out, ck.get("context", False), ck.get("down", nn.DOWN),
-                       ck.get("layers", 0), ck.get("wide", 1), ck.get("tap_head", 0)).to(device)
+                       ck.get("layers", 0), ck.get("wide", 1), ck.get("tap_head", 0), ck.get("ext_dim", 0)).to(device)
         m.load_state_dict(ck["state"])
         m.tail = nn.tail_of(ck)
         m.eval()
         _cache[kind] = (m, ck.get("thr", 0.4))
-        _meta[kind] = {"features": fkind, "stems": ck.get("dm_src", "ft")}
+        _meta[kind] = {"features": fkind, "stems": ck.get("dm_src", "ft"), "ext": ck.get("ext")}
         if ck.get("decode"):
             _settings[kind] = ck["decode"]
     return _cache[kind]
@@ -76,7 +76,14 @@ def probabilities(kind: str, wave: np.ndarray, sr: int, device=None, with_featur
     model, _ = load(kind, device)
     fkind = _meta[kind]["features"]
     feats = features.compute(to_model_rate(wave, sr, device, features.rate(fkind)), fkind, device)
-    prob = nn.predict(model, feats, device, tail=tail)
+    x = feats
+    ext = _meta[kind].get("ext")
+    if ext in ("mert", "mert_bass"):  # a model trained with better ears (MERT) also gets what it hears
+        from . import mert
+        x = np.concatenate([feats, mert.song_features(wave, sr, len(feats), features.FPS, device, ext)], 1)
+    elif _meta[kind].get("ext"):
+        raise RuntimeError(f"{kind} model needs extra inputs this app can't make: {_meta[kind]['ext']}")
+    prob = nn.predict(model, x, device, tail=tail)
     if tail:
         prob = nn.split_tail(model, prob)
     return (prob, feats) if with_features else prob
