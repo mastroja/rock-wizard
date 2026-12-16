@@ -3,11 +3,11 @@ name = "rockwizard-hub"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
+# Where it answers (Cloudflare adds the DNS record itself)
+routes = [{ pattern = "hub.rockwizard.org", custom_domain = true }]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "rockwizard-hub"
-database_id = "00000000-0000-0000-0000-000000000000"  # set to the id `wrangler d1 create rockwizard-hub` prints
+database_id = "3df394a1-01a7-4ff5-be15-a18412ccc2c9"  # from `wrangler d1 create rockwizard-hub`, Dec 16 2026
 migrations_dir = "migrations"
-
-# Where it answers once deployed (Cloudflare adds the DNS record itself):
-# routes = [{ pattern = "hub.rockwizard.org", custom_domain = true }]

@@ -839,3 +839,27 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
 .hw-opts > .faint { min-width: 64px; }
 .sec-said { font-size: 13px; color: var(--muted, #b9b9d0); }
 .hw-fix { max-height: 46vh; overflow-y: auto; }
+
+/* Settings > Setup: a checklist with a progress bar */
+.setup-count { color: var(--muted); font-size: 14px; }
+.setup-bar { height: 8px; border-radius: 4px; background: var(--bg2); margin: 12px 0 4px; overflow: hidden; }
+.setup-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #7c5cff, #ff4ca8); }
+.setup-h { margin: 20px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+.sstep { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--border); }
+.setup-h + .sstep { border-top: 0; }
+.sstep .sdot { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  border: 2px solid var(--border); color: var(--muted); }
+.sstep.done .sdot { background: var(--good); border-color: var(--good); color: #0c0d1a; }
+.sstep.extra .sdot { width: 22px; height: 22px; margin: 3px; }
+.sstep b { display: block; }
+.sstep .sact { flex: none; display: flex; gap: 8px; align-items: center; }
+.show-how summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 6px; width: fit-content; }
+.show-how > div { margin-top: 6px; font-size: 14px; }
+.dltiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 0 0 6px 42px; }
+.dltile { display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); text-decoration: none; }
+.dltile:hover { border-color: var(--accent); }
+.dltile b::after { content: " \2197"; color: var(--accent); }
+.dltile span { color: var(--muted); font-size: 13px; }
+.pathchip { font-family: ui-monospace, Consolas, monospace; font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--bg2); word-break: break-all; }
+.check-inline { display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 560px) { .sstep { flex-wrap: wrap; } .sstep .sact { margin-left: 42px; } .dltiles { margin-left: 0; } }

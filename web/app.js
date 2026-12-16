@@ -1805,40 +1805,50 @@ function askWhoIs(cardName, people) {
 }
 
 // Settings in four tabs; each card says which with data-stab, and the others are hidden
-const SETTINGS_TABS = [["setup", "Setup"], ["you", "You"], ["games", "Games"], ["pc", "Devices"], ["advanced", "Advanced"]];
+const SETTINGS_TABS = [["you", "You"], ["games", "Games"], ["pc", "Devices"], ["setup", "Setup"], ["advanced", "Advanced"]];
 let settingsTab = "";  // first visit: Setup until the game and folders are set, then You
 const showSettingsTab = () => { $("#main").dataset.stabon = settingsTab; };
 
 // Setup: what to install and set, in order, with what's done already
 const ext = (href, label) => `<a href="${href}" target="_blank" rel="noopener">${label}</a>`;
+const SETUP_CHECK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>`;
 function setupHTML(st) {
-  const game = st.yarg_exe || st.clonehero_exe, folders = st.songs_dir && st.live_dir;
-  const sy = (S.status || {}).sync, synced = sy && sy.state !== "not shared";
-  const chip = (state) => ({ done: `<span class="chip green">Done</span>`, todo: `<span class="chip yellow">To do</span>`,
-    opt: `<span class="chip">Optional</span>`, game: `<span class="chip">In the game</span>` })[state];
-  const step = (n, title, state, text, go) => `<div class="item" style="align-items:flex-start;gap:12px"><span class="setno" style="margin-top:2px">${n}</span>
-    <div class="grow"><div class="row wrap" style="gap:8px;align-items:center"><b>${title}</b>${state}</div><div class="muted" style="margin-top:4px">${text}</div>
-      ${go ? `<button class="btn small" style="margin-top:8px" data-setupgo="${go[0]}">${go[1]}</button>` : ""}</div></div>`;
-  return `<h2>Set up RockWizard</h2>
-    <p class="muted" style="margin-top:0">RockWizard turns songs into charts for YARG or Clone Hero on this PC's graphics card, then your phones and friends join in. Do these once, in order.</p>
-    ${step(1, "Get RockWizard", chip("done"),
-      `You're running it. For another PC: it needs Windows and an NVIDIA graphics card. The code is on ${ext("https://github.com/mastroja/rock-wizard", "GitHub")}: download it, run <b>setup.bat</b> once, then <b>run_app.bat</b>. The trained models aren't on GitHub yet, so copy the <b>models</b> folder from a working PC. A one-click installer is on the way.`)}
-    ${step(2, "Get a game", chip(game ? "done" : "todo"),
-      `Both are free. <b>YARG</b>: get the YARC Launcher from ${ext("https://yarg.in", "yarg.in")} and install YARG with it. <b>Clone Hero</b>: download it from ${ext("https://clonehero.net", "clonehero.net")}. You can use both.`)}
-    ${step(3, "Tell RockWizard where the game is", chip(game ? "done" : "todo"),
-      `In Games &rarr; Folders and programs, pick <b>YARG.exe</b> (inside the YARC Launcher's download folder, under YARG Installs &rarr; &hellip; &rarr; installation) or <b>Clone Hero.exe</b>. RockWizard uses it for Play in YARG and to read your scores.`, ["games", "Open Games"])}
-    ${step(4, "Pick your song folders", chip(folders ? "done" : "todo"),
-      `Also in Folders and programs. <b>Staging</b> is where new charts wait for you to check them. <b>Live</b> is what the game plays (Quickplay): publishing a chart moves it there.`, ["games", "Open Games"])}
-    ${step(5, "Let the game find your songs", chip("game"),
-      `Add your Live folder${st.live_dir ? ` (<b>${esc(st.live_dir)}</b>)` : ""} to the game once. <b>YARG</b>: Settings &rarr; Songs &rarr; add the folder, then scan. <b>Clone Hero</b>: Settings &rarr; General &rarr; Song folders, add it, then Scan songs. Scan again after you publish new songs.`)}
-    ${step(6, "Make it yours", chip("done"),
-      `Your name, colour and avatar, and what your card shares, are in You. Make an avatar from your own page in Backstage.`, ["you", "Open You"])}
-    ${step(7, "Bring in phones", chip("opt"),
-      `Scan the code in Backstage &rarr; Invite with a phone to add songs, vote and keep score from the couch. Paired phones are listed on each person's page.`, ["pc", "Open Devices"])}
-    ${step(8, "Sync to a Steam Deck", synced ? chip("done") : chip("opt"),
-      `Install ${ext("https://syncthing.net", "Syncthing")} on this PC and the Deck, and share the Live folder between them. Songs you publish land on the Deck by themselves.`, ["games", "Open Games"])}
-    ${step(9, "Friends with their own RockWizard", `<span id="setuphub">${chip("opt")}</span>`,
-      `Turn on the RockWizard hub in You, claim an @handle, then invite them from Backstage &rarr; People. Their songs and scores from home show on their page here.`, ["you", "Open You"])}`;
+  const game = !!(st.yarg_exe || st.clonehero_exe), folders = !!(st.songs_dir && st.live_dir);
+  const added = (() => { try { return localStorage.getItem("rw-setup-added") === "1"; } catch (e) { return false; } })();
+  const sy = (S.status || {}).sync, synced = !!(sy && sy.state !== "not shared");
+  const steps = [game, game, folders, added], done = steps.filter(Boolean).length;
+  const step = (n, ok, title, line, action = "", how = "") => `<div class="sstep${ok ? " done" : ""}">
+      <span class="sdot">${ok ? SETUP_CHECK : n}</span>
+      <div class="grow"><b>${title}</b><div class="muted">${line}</div>
+        ${how ? `<details class="show-how"><summary>Show me how</summary><div class="muted">${how}</div></details>` : ""}</div>
+      ${action ? `<div class="sact">${action}</div>` : ""}</div>`;
+  const go = (tab, label, primary) => `<button class="btn small${primary ? " primary" : ""}" data-setupgo="${tab}">${label}</button>`;
+  const tile = (href, name, line) => `<a class="dltile" href="${href}" target="_blank" rel="noopener"><b>${name}</b><span>${line}</span></a>`;
+  const extra = (ok, title, line, action) => `<div class="sstep extra${ok ? " done" : ""}"><span class="sdot">${ok ? SETUP_CHECK : ""}</span>
+      <div class="grow"><b>${title}</b><div class="muted">${line}</div></div><div class="sact">${action}</div></div>`;
+  return `<div class="row spread wrap" style="gap:10px;align-items:end"><div><h2 style="margin:0">Set up RockWizard</h2>
+      <div class="muted" style="margin-top:4px">Do these once. RockWizard makes the charts; the game plays them.</div></div>
+      <b class="setup-count">${done === steps.length ? "All set" : `${done} of ${steps.length} done`}</b></div>
+    <div class="setup-bar"><i style="width:${Math.round(done / steps.length * 100)}%"></i></div>
+    <h3 class="setup-h">Get started</h3>
+    ${step(1, game, "Get a game", "YARG or Clone Hero. Both are free, and you can have both.", "",
+      "")}
+    <div class="dltiles">${tile("https://yarg.in", "YARG", "Get the YARC Launcher, then install YARG with it")}${tile("https://clonehero.net", "Clone Hero", "Download and unzip it anywhere")}</div>
+    ${step(2, game, "Show RockWizard the game", game ? `Using ${esc([st.yarg_exe && "YARG", st.clonehero_exe && "Clone Hero"].filter(Boolean).join(" and "))}.` : "Pick YARG.exe or Clone Hero.exe in Games.",
+      go("games", game ? "Change" : "Choose", !game),
+      "<b>YARG</b>: the YARC Launcher keeps it in its download folder, under YARG Installs &rarr; (a long code) &rarr; installation &rarr; YARG.exe. <b>Clone Hero</b>: Clone Hero.exe, wherever you unzipped it.")}
+    ${step(3, folders, "Pick your song folders", folders ? "Staging and Live are set." : "Where new charts wait (Staging), and what the game plays (Live).",
+      go("games", folders ? "Change" : "Choose", game && !folders),
+      "<b>Staging</b>: new charts land here so you can check them first. <b>Live</b>: your Quickplay folder; publishing a chart moves it here.")}
+    ${step(4, added, "Add your Live folder to the game", st.live_dir ? `<span class="pathchip">${esc(st.live_dir)}</span>` : "Pick your Live folder first.",
+      `${st.live_dir ? `<button class="btn small" id="setupcopy">Copy</button>` : ""}<label class="check-inline"><input type="checkbox" id="setupadded" ${added ? "checked" : ""}> Done</label>`,
+      "<b>YARG</b>: Settings &rarr; Songs &rarr; add the folder, then scan. <b>Clone Hero</b>: Settings &rarr; General &rarr; Song folders &rarr; add it, then Scan songs. Scan again whenever you publish new songs.")}
+    <h3 class="setup-h">Extras</h3>
+    ${extra(false, "Phones", "Add songs, vote and keep score from the couch.", go("pc", "Set up"))}
+    ${extra(synced, "Steam Deck", `Share the Live folder with ${ext("https://syncthing.net", "Syncthing")}; new songs land on the Deck.`, go("games", "Set up"))}
+    ${extra(false, "Friends' RockWizards", "Turn on the hub, claim an @handle, then invite them.", `<span id="setuphub">${go("you", "Set up")}</span>`)}
+    <details class="show-how" style="margin-top:16px"><summary>Setting up RockWizard on another PC?</summary>
+      <div class="muted">It needs Windows and an NVIDIA graphics card. Download it from ${ext("https://github.com/mastroja/rock-wizard", "GitHub")}, run <b>setup.bat</b> once, then <b>run_app.bat</b>. The trained models aren't on GitHub yet: copy the <b>models</b> folder from this PC. A one-click installer is coming.</div></details>`;
 }
 
 async function renderSettings() {
@@ -1887,7 +1897,9 @@ async function renderSettings() {
   const goTab = (k) => { settingsTab = k; $$("[data-stabgo]").forEach((x) => x.classList.toggle("on", x.dataset.stabgo === k)); showSettingsTab(); window.scrollTo(0, 0); };
   $$("[data-stabgo]").forEach((b) => b.onclick = () => goTab(b.dataset.stabgo));
   $$("[data-setupgo]").forEach((b) => b.onclick = () => goTab(b.dataset.setupgo));
-  api("/api/hub").then((h) => { const x = $("#setuphub"); if (x && h.on) x.outerHTML = `<span class="chip green">On</span>`; }).catch(() => {});
+  api("/api/hub").then((h) => { const x = $("#setuphub"); if (x && h.on) { x.closest(".sstep").classList.add("done"); x.closest(".sstep").querySelector(".sdot").innerHTML = SETUP_CHECK; x.innerHTML = `<span class="chip green">On</span>`; } }).catch(() => {});
+  const sc = $("#setupcopy"); if (sc) sc.onclick = async () => { try { await navigator.clipboard.writeText(st.live_dir); toast("Copied"); } catch (e) { toast("Couldn't copy"); } };
+  const sa = $("#setupadded"); if (sa) sa.onchange = () => { try { localStorage.setItem("rw-setup-added", sa.checked ? "1" : ""); } catch (e) { /* private mode */ } renderSettings(); };
   showSettingsTab();
   api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Your profile</h2><p class="chip red">${esc(e.message)}</p>`; });
   $("#erroff").onchange = async (e) => {
@@ -1949,6 +1961,7 @@ async function renderSettings() {
        <div style="margin-top:10px"><button class="btn small" id="rescan">Sync now</button></div>`;
   const rs = $("#rescan"); if (rs) rs.onclick = async () => { try { await post("/api/sync/rescan"); toast("Syncthing is checking for changes"); } catch (e) { toast(e.message); } };
   const devs = await api("/api/devices");
+  if (devs.length) { const ph = $(".sstep.extra"); if (ph) { ph.classList.add("done"); ph.querySelector(".sdot").innerHTML = SETUP_CHECK; } }
   $("#phone").insertAdjacentHTML("beforebegin", `<div class="card" data-stab="pc"><h2>This PC</h2>
     <div class="row wrap" style="gap:12px"><div class="grow muted">Put the PC to sleep from here or from your phone.
       RockWizard${S.settings.public_url ? " and " + esc(S.settings.public_url.replace(/^https?:\/\//, "")) : ""} stay offline until it wakes.</div>
