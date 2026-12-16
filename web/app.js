@@ -1593,6 +1593,41 @@ function wireAlerts() {
   if (b) b.onclick = async () => { const p = await Notification.requestPermission(); toast(p === "granted" ? "Alerts are on" : "Alerts stay off"); render(); };
 }
 
+// ---------- your profile: who this RockWizard is to other people's (chc/identity.py) ----------
+function showMyProfile(p) {
+  const box = $("#myprof"); if (!box) return;
+  const made = new Date(p.created * 1000).toLocaleDateString();
+  box.innerHTML = `<h2>Your profile</h2>
+    <div class="item" style="border:0;padding:0"><div class="grow"><b>${esc(p.name)}</b>
+      <div class="faint">Profile ${esc(p.id.slice(0, 8))} · made ${esc(made)}${p.games.length ? ` · plays ${esc(p.games.join(" and "))}` : ""}</div></div>
+      <span class="chip">${p.handle ? "@" + esc(p.handle) : "No @handle yet"}</span></div>
+    <p class="muted">This is who your RockWizard is to other people's. You'll claim an @handle once the RockWizard hub is running.</p>
+    <label class="field" style="margin-top:14px">People on this app</label>
+    <div class="row wrap" style="gap:6px">${p.people.map((x) => `<span class="chip"${tint(x.name)} title="Profile ${esc(x.id.slice(0, 8))}">${esc(x.name)}${x.me ? " (you)" : ""}</span>`).join("")}</div>
+    <p class="faint">Everyone else here is a local person on this app. When they install RockWizard themselves, they'll bring a profile of their own.</p>
+    ${p.local ? `<div class="row wrap" style="gap:8px;margin-top:12px"><button class="btn" id="pbackup">Back up profile</button>
+        <label class="btn">Restore from backup<input type="file" id="prestore" accept=".json,application/json" hidden></label></div>
+      <div class="faint" style="margin-top:6px">The backup holds your profile's secret key. Keep it somewhere safe and don't share it: whoever has it can be you.</div>`
+      : `<p class="faint">Back up your profile from the PC itself.</p>`}`;
+  const bk = $("#pbackup");
+  if (bk) bk.onclick = async () => {
+    const folder = desk() ? await desk().pick_folder() : "";
+    if (desk() && !folder) return;
+    try { const r = await post("/api/myprofile/backup", { folder }); toast(`Saved to ${r.path}`); }
+    catch (e) { toast(e.message); }
+  };
+  const rs = $("#prestore");
+  if (rs) rs.onchange = async () => {
+    const f = rs.files[0]; rs.value = ""; if (!f) return;
+    let backup;
+    try { backup = JSON.parse(await f.text()); } catch (e) { toast("That file isn't a profile backup"); return; }
+    if (backup.id === p.id) { toast("That backup is this profile already"); return; }
+    if (!confirm("Replace this app's profile with the one in the backup? Use this after reinstalling, to be the same person again. The profile here now is lost unless it's backed up.")) return;
+    try { showMyProfile(await post("/api/myprofile/restore", { backup })); toast("Profile restored"); }
+    catch (e) { toast(e.message); }
+  };
+}
+
 async function renderSettings() {
   if (!owner()) {
     page("Settings", "", `${alertsCard()}<div class="card"><h2>You</h2><p>You're using RockWizard as <b>${esc(S.me.name)}</b>.
@@ -1606,6 +1641,7 @@ async function renderSettings() {
     <div class="row"><input id="${id}" value="${esc(st[id] || "")}" class="grow">${desk() && kind ? `<button class="btn" data-pick="${id}" data-kind="${kind}">Browse</button>` : ""}</div>
     ${hint ? `<div class="faint" style="margin-top:4px">${hint}</div>` : ""}</div>`;
   page("Settings", "", `${alertsCard()}
+    <div class="card" id="myprof"><h2>Your profile</h2><div class="empty"><span class="spinner"></span></div></div>
     <div class="card"><h2>Folders and programs</h2>
       ${field("songs_dir", "Staging folder", "New charts are saved here for review first.")}
       ${field("live_dir", "Live folder", "Where published songs go (your Quickplay folder, which Syncthing sends to the Deck).")}
@@ -1630,6 +1666,7 @@ async function renderSettings() {
     <div class="card"><h2>Advanced</h2>
       <label class="item check" style="border:0;padding:0"><input type="checkbox" id="erroff" ${st.error_off ? "checked" : ""}>
         <div class="grow">Turn off error function<div class="faint">Skips the extra error checks when a song is added.</div></div></label></div>`);
+  api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Your profile</h2><p class="chip red">${esc(e.message)}</p>`; });
   $("#erroff").onchange = async (e) => {
     try { S.settings = await post("/api/settings", { error_off: e.target.checked }); toast("Saved"); }
     catch (err) { toast(err.message); e.target.checked = !e.target.checked; }

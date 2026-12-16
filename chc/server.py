@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, feedback, fixes, sections, shelf, spots, gamescores, library, ml, pipeline, preview, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, feedback, fixes, sections, shelf, spots, gamescores, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -2326,6 +2326,54 @@ def _people_names() -> list[str]:
         if d.get("name"):
             names.setdefault(social.key_of(d["name"]), d["name"])
     return sorted(names.values(), key=str.lower)
+
+
+# ---------- this app's own profile (chc.identity) ----------
+# The owner is the app's profile; everyone else here is a local person with an id of their own.
+def link_people() -> None:
+    social.claim_person(owner_name(), identity.profile_id())
+    for n in _people_names():
+        social.person_id(n)
+
+
+link_people()
+
+
+@app.get("/api/myprofile")
+def my_profile(request: Request):
+    require_owner(request)
+    me_key = social.key_of(owner_name())
+    games = [g for g, k in (("Clone Hero", "clonehero_exe"), ("YARG", "yarg_exe")) if cfg.get(k)]
+    return identity.get() | {"name": owner_name(), "games": games, "local": is_local(request),
+                             "people": [{"name": n, "id": social.person_id(n), "me": social.key_of(n) == me_key}
+                                        for n in _people_names()]}
+
+
+@app.post("/api/myprofile/backup")
+async def my_profile_backup(request: Request):
+    """Save the profile, secret included, to {folder} (default: Documents). On this PC only: the
+    secret never travels to a phone."""
+    if not is_local(request):
+        raise HTTPException(403, "Back up your profile from the PC itself")
+    folder = str((await request.json()).get("folder") or "").strip()
+    try:
+        f = identity.save_backup(Path(folder) if folder else Path.home() / "Documents")
+    except OSError as e:
+        raise HTTPException(400, f"Couldn't save the backup there: {e}")
+    return {"path": str(f)}
+
+
+@app.post("/api/myprofile/restore")
+async def my_profile_restore(request: Request):
+    """Become the profile in a backup file's contents: {backup}. On this PC only."""
+    if not is_local(request):
+        raise HTTPException(403, "Restore your profile from the PC itself")
+    try:
+        identity.restore((await request.json()).get("backup"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    link_people()
+    return my_profile(request)
 
 
 def _yarg_person(profile_id: str, player: str, people: list[str]) -> str | None:

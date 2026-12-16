@@ -1,7 +1,7 @@
 """What friends do together in RockWizard, kept in one small file next to the settings:
 
 - the activity feed (who added what, what is ready, what went live),
-- each person's colour,
+- each person's colour, and their profile id on this app (the owner's is the app's own, chc.identity),
 - the hall of shame (how often someone met the Taylor Swift checkpoint, and how it went),
 - hearts (each person's favourite songs),
 - tonight's setlist,
@@ -189,6 +189,37 @@ def set_photo(name: str, version: int) -> None:
         else:
             prof.pop("photo", None)
         _save()
+
+
+def person_id(name: str) -> str:
+    """This person's profile id on this app, made the first time it's asked for. The owner's is
+    the app's own profile id (claim_person); everyone else's stays local to this app until they
+    bring a profile of their own."""
+    with _lock:
+        prof = _d()["profiles"].setdefault(key_of(name), {})
+        if not prof.get("pid"):
+            prof["pid"] = secrets.token_hex(16)
+            _save(bump=False)
+        return prof["pid"]
+
+
+def claim_person(name: str, pid: str) -> None:
+    """Make `name` the person whose profile id is `pid` (the owner and the app's own profile).
+    Anyone else holding that id gets a fresh one."""
+    with _lock:
+        profs = _d()["profiles"]
+        k = key_of(name)
+        changed = False
+        for other, p in profs.items():
+            if other != k and p.get("pid") == pid:
+                p["pid"] = secrets.token_hex(16)
+                changed = True
+        prof = profs.setdefault(k, {})
+        if prof.get("pid") != pid:
+            prof["pid"] = pid
+            changed = True
+        if changed:
+            _save(bump=False)
 
 
 def shame(name: str, event: str) -> dict:
