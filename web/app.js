@@ -1654,6 +1654,41 @@ function showMyCard(c) {
   };
 }
 
+// Guests: other people's RockWizards, added from the card file they hand you (chc/guests.py).
+function showGuests(list) {
+  const box = $("#guestcard"); if (!box) return;
+  const parts = (g) => [["songs", "song"], ["scores", "score"], ["favourites", "favourite"], ["bands", "band"]]
+    .filter(([k]) => g.counts[k]).map(([k, w]) => `${g.counts[k]} ${w}${g.counts[k] === 1 ? "" : "s"}`).join(" · ");
+  box.innerHTML = `<h2>Guests</h2>
+    <p class="muted" style="margin-top:0">People with a RockWizard of their own. Add one from the card file they send you (they make it in Settings &rarr; Your profile &rarr; Save card file). Their songs and scores from home show on their profile page and never count on your boards.</p>
+    ${list.length ? list.map((g) => `<div class="item">${avatar(g.name, "", "", true)}<div class="grow"><b>${esc(g.name)}</b>${g.handle ? ` <span class="faint">@${esc(g.handle)}</span>` : ""}
+        <div class="faint">${esc(parts(g) || "Shares only who they are")}${g.games.length ? ` · plays ${esc(g.games.join(" and "))}` : ""} · card from ${esc(new Date(g.made * 1000).toLocaleDateString())}${g.here ? " · also has a phone here" : ""}</div></div>
+        <button class="btn small" data-guestrm="${esc(g.id)}" data-guestname="${esc(g.name)}">Remove</button></div>`).join("")
+      : `<div class="empty">No guests yet.</div>`}
+    <div class="row wrap" style="gap:8px;margin-top:12px"><label class="btn">Add a guest from a card file<input type="file" id="guestadd" accept=".json,application/json" hidden></label></div>`;
+  $$("[data-guestrm]", box).forEach((b) => b.onclick = async () => {
+    if (!confirm(`Remove ${b.dataset.guestname}'s card? Their songs and scores from home go away here; anything they did on your RockWizard stays.`)) return;
+    try { showGuests(await api(`/api/guests/${b.dataset.guestrm}`, { method: "DELETE" })); await loadPeople(); toast("Removed"); }
+    catch (e) { toast(e.message); }
+  });
+  const inp = $("#guestadd");
+  inp.onchange = async () => {
+    const f = inp.files[0]; inp.value = ""; if (!f) return;
+    let c;
+    try { c = JSON.parse(await f.text()); } catch (e) { toast("That file isn't a RockWizard profile card"); return; }
+    const add = (same) => post("/api/guests", { card: c, same });
+    let r;
+    try { r = await add(false); }
+    catch (e) {
+      if (!/Same person\?/.test(e.message)) { toast(e.message); return; }
+      if (!confirm(e.message)) return;
+      try { r = await add(true); } catch (e2) { toast(e2.message); return; }
+    }
+    showGuests(r.guests); await loadPeople();
+    toast(r.updated ? `${r.name}'s card is up to date` : `${r.name} is a guest now`);
+  };
+}
+
 async function renderSettings() {
   if (!owner()) {
     page("Settings", "", `${alertsCard()}<div class="card"><h2>You</h2><p>You're using RockWizard as <b>${esc(S.me.name)}</b>.
@@ -1668,6 +1703,7 @@ async function renderSettings() {
     ${hint ? `<div class="faint" style="margin-top:4px">${hint}</div>` : ""}</div>`;
   page("Settings", "", `${alertsCard()}
     <div class="card" id="myprof"><h2>Your profile</h2><div class="empty"><span class="spinner"></span></div></div>
+    <div class="card" id="guestcard"><h2>Guests</h2><div class="empty"><span class="spinner"></span></div></div>
     <div class="card"><h2>Folders and programs</h2>
       ${field("songs_dir", "Staging folder", "New charts are saved here for review first.")}
       ${field("live_dir", "Live folder", "Where published songs go (your Quickplay folder, which Syncthing sends to the Deck).")}
@@ -1693,6 +1729,7 @@ async function renderSettings() {
       <label class="item check" style="border:0;padding:0"><input type="checkbox" id="erroff" ${st.error_off ? "checked" : ""}>
         <div class="grow">Turn off error function<div class="faint">Skips the extra error checks when a song is added.</div></div></label></div>`);
   api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Your profile</h2><p class="chip red">${esc(e.message)}</p>`; });
+  api("/api/guests").then(showGuests).catch((e) => { const box = $("#guestcard"); if (box) box.innerHTML = `<h2>Guests</h2><p class="chip red">${esc(e.message)}</p>`; });
   $("#erroff").onchange = async (e) => {
     try { S.settings = await post("/api/settings", { error_off: e.target.checked }); toast("Saved"); }
     catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
@@ -2414,6 +2451,29 @@ document.addEventListener("click", (e) => {
 });
 let prof = { name: "", shown: 60, q: "", where: "all" };
 
+// A guest's own RockWizard, from their card: what they chose to share from home (never on the boards here).
+function homeHTML(name, h) {
+  const more = (rows, n, row) => rows.slice(0, n).map(row).join("")
+    + (rows.length > n ? `<details><summary class="faint" style="cursor:pointer;margin:8px 0">Show all ${rows.length}</summary>${rows.slice(n).map(row).join("")}</details>` : "");
+  const song = (s) => `<div class="item"><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(s.title || "Unknown song")}</div>
+      <div class="faint ellipsis">${esc(s.artist || "Unknown artist")}</div>${tiersHTML(s.parts)}</div>${s.live ? WHERE.quickplay : ""}</div>`;
+  const score = (x) => `<div class="item"><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(x.title || "Unknown song")}</div>
+      <div class="faint ellipsis">${esc(x.artist || "Unknown artist")}</div><span class="chip" style="margin-top:5px">${cap(x.diff)} ${x.inst}</span></div>
+      <div class="pctcol"><b style="color:${pctColor(x.pct)}">${pctTxt(x.pct)}</b>${pctBar(x.pct)}<span class="faint">${x.t ? since(x.t) : ""}</span></div></div>`;
+  const scores = (h.scores || []).slice().sort((a, b) => b.pct - a.pct || b.t - a.t);
+  return `<div class="card"><h2 style="margin-bottom:4px">From ${esc(name)}'s own RockWizard</h2>
+    <div class="faint">${h.handle ? `@${esc(h.handle)} · ` : ""}card from ${esc(new Date(h.made * 1000).toLocaleDateString())}${h.games.length ? ` · plays ${esc(h.games.join(" and "))}` : ""}</div>
+    ${!h.shares.length ? `<div class="empty">${esc(name)} shares only who they are.</div>` : ""}
+    ${h.songs ? `<h3 style="margin:16px 0 6px">Songs added at home <span class="faint">${h.songs.length}</span></h3>${h.songs.length ? more(h.songs, 8, song) : `<div class="faint">None yet.</div>`}` : ""}
+    ${h.scores ? `<h3 style="margin:16px 0 6px">Scores at home <span class="faint">${scores.length}</span></h3>
+      <div class="faint" style="margin-bottom:6px">Their bests on their own setup. These don't count on your boards.</div>${scores.length ? more(scores, 8, score) : `<div class="faint">None yet.</div>`}` : ""}
+    ${h.favourites ? `<h3 style="margin:16px 0 6px">Favourites <span class="faint">${h.favourites.length}</span></h3>${h.favourites.length
+      ? `<div class="row wrap" style="gap:6px">${h.favourites.map((f) => `<span class="chip">${esc(f.artist)} – ${esc(f.title)}</span>`).join("")}</div>` : `<div class="faint">None yet.</div>`}` : ""}
+    ${h.bands ? `<h3 style="margin:16px 0 6px">Bands at home <span class="faint">${h.bands.length}</span></h3>${h.bands.length
+      ? h.bands.map((b) => `<div class="item"><div class="grow"><b>${esc(b.name)}</b>${b.genre ? ` <span class="faint">${esc(b.genre)}</span>` : ""}<div class="faint">${esc(b.members.join(", "))}</div></div></div>`).join("") : `<div class="faint">None yet.</div>`}` : ""}
+  </div>`;
+}
+
 async function renderProfile() {
   const name = hashArg("name");
   if (pkey(name) !== pkey(prof.name)) prof = { name, shown: 60, q: "", where: "all", sinst: "all", ssort: "best", sshown: 15 };
@@ -2426,13 +2486,14 @@ async function renderProfile() {
   page(esc(p.name), p.me ? "Your profile" : `${esc(p.name)}'s profile`, `
     <div class="card profhead">${avatar(p.name, p.color, "huge" + (p.online ? " on" : ""), false)}
       <div class="grow" style="min-width:0">
-        <div class="row wrap" style="gap:8px"><h2 style="margin:0">${esc(p.name)}</h2>${p.me ? `<span class="faint">(you)</span>` : ""}${p.owner ? `<span class="chip accent">Host</span>` : ""}</div>
+        <div class="row wrap" style="gap:8px"><h2 style="margin:0">${esc(p.name)}</h2>${p.me ? `<span class="faint">(you)</span>` : ""}${p.owner ? `<span class="chip accent">Host</span>` : ""}${p.home ? `<span class="chip" title="Has a RockWizard of their own">Guest</span>` : ""}</div>
         ${crownsHTML(p.crowns)}
-        <div class="faint">${p.online ? "Here now" : p.last ? `Last here ${since(p.last)}` : "Not seen yet"}</div>
+        <div class="faint">${p.online ? "Here now" : p.last ? `Last here ${since(p.last)}` : p.home ? "Hasn't been on your RockWizard yet" : "Not seen yet"}</div>
         <div class="stats"><span><b>${p.songs.length}</b> songs added</span>${p.scores.length ? `<span><b>${p.scores.length}</b> ${p.scores.length === 1 ? "score" : "scores"}</span>` : ""}<span><b>${p.hearts}</b> favourites</span><span><b>${p.bands.length}</b> ${p.bands.length === 1 ? "band" : "bands"}</span></div>
         ${p.me ? `<div class="row wrap" style="gap:12px;margin-top:12px;align-items:center"><button class="btn small" id="profav">${p.avatar || p.photo ? "Edit avatar" : "Make an avatar"}</button>
           <div class="swatches" title="Your colour: on your name and on songs you add">${(S.me.colors || []).map((c) => `<button class="swatch${c === S.me.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Use this colour"></button>`).join("")}</div></div>` : ""}
       </div></div>
+    ${p.home ? homeHTML(p.name, p.home) : ""}
     <div class="card"><h2>Bands</h2>${p.bands.length ? `<div class="row wrap" style="gap:10px">${p.bands.map((b) =>
       `<button class="bandchip" data-band="${esc(b.id)}"><span class="bandlogo tiny">${bandArt(b)}</span><b>${esc(b.name)}</b><span class="avstack">${b.members.slice(0, 5).map((m) => avatar(m, "", "", false)).join("")}</span></button>`).join("")}</div>`
       : `<div class="faint">${p.me ? "Not in a band yet." : `${esc(p.name)} isn't in a band yet.`} <a href="#party" id="tobands">${p.me ? "Start one in Backstage &rarr; Bands" : "See the bands"}</a></div>`}</div>

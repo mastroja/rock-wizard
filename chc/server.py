@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -1853,6 +1853,9 @@ def people(request: Request):
         r = rows.setdefault(social.key_of(d["name"]), {"name": d["name"], "owner": False, "last": 0})
         r["owner"] = r["owner"] or bool(d.get("owner"))
         r["last"] = max(r["last"], d.get("last", 0))
+    for g in guests.all_guests():  # people added from their own RockWizard's card
+        n = g["card"]["name"]
+        rows.setdefault(social.key_of(n), {"name": n, "owner": False, "last": 0})["guest"] = True
     added = added_counts()
     me_key = social.key_of(who(request))
     crowns = _crowns(_fame([r["name"] for r in rows.values()]))
@@ -1888,6 +1891,9 @@ def profile(name: str, request: Request):
     if p.get("me"):  # the cog and the "who's playing" switch on your own Scores card
         extra = {"diffs": social.diffs_of(p["name"]), "playing": social.handover_now(p["name"]),
                  "yarg": _yarg_profiles_of(p["name"]), "people": [n for n in _people_names() if social.key_of(n) != social.key_of(p["name"])]}
+    home = guests.get(social.person_id(p["name"])) if p.get("guest") else None
+    if home:  # what they did on their own RockWizard, from their card; it never counts on the boards here
+        extra["home"] = {k: v for k, v in home["card"].items() if k not in ("what", "v", "look")} | {"updated": home["updated"]}
     return p | {"songs": songs, "bands": mine, "scores": _scores_out(social.scores_of(p["name"]))} | extra
 
 
@@ -2436,6 +2442,88 @@ async def my_card_save(request: Request):
     except OSError as e:
         raise HTTPException(400, f"Couldn't save the card there: {e}")
     return {"path": str(f)}
+
+
+# ---------- guests (chc.guests): other people's RockWizards, added from their card ----------
+GUEST_CARD_MAX = 6 * 1024 * 1024
+
+
+@app.get("/api/guests")
+def guest_list(request: Request):
+    require_owner(request)
+    here = {social.key_of(d["name"]) for d in devices().values() if d.get("name")}
+    return [{"id": c["id"], "name": c["name"], "handle": c["handle"], "games": c["games"], "made": c["made"],
+             "added": g["added"], "updated": g["updated"], "here": social.key_of(c["name"]) in here,
+             "counts": {k: len(c.get(k, [])) for k in card.PARTS}}
+            for g in guests.all_guests() for c in [g["card"]]]
+
+
+def _guest_look(name: str, c: dict, photo: bytes | None) -> None:
+    """Their colour, avatar and photo from the card: they chose them on their own RockWizard."""
+    if c["look"]["color"] in social.COLORS:
+        social.set_color(name, c["look"]["color"])
+    if c["look"]["avatar"]:
+        try:
+            social.set_avatar(name, c["look"]["avatar"])
+        except ValueError:
+            pass  # parts this RockWizard doesn't have
+    if photo:
+        try:
+            import io
+            from PIL import Image, ImageOps
+            img = Image.open(io.BytesIO(photo))
+            if img.width * img.height <= 60_000_000:
+                img = ImageOps.fit(img.convert("RGB"), (PHOTO_SIZE, PHOTO_SIZE), Image.LANCZOS)
+                PHOTOS.mkdir(parents=True, exist_ok=True)
+                img.save(photo_path(name), "JPEG", quality=88)
+                social.set_photo(name, int(time.time() * 1000))
+        except Exception:
+            pass  # no photo, then; the avatar or initials stand in
+
+
+@app.post("/api/guests")
+async def guest_add(request: Request):
+    """Add someone from their profile card: {card, same}. `same` says a person already here under
+    that name is the card's owner (their phone was here before they had RockWizard themselves)."""
+    require_owner(request)
+    raw = await request.body()
+    if len(raw) > GUEST_CARD_MAX:
+        raise HTTPException(413, "That file is too big to be a profile card")
+    try:
+        b = json.loads(raw)
+        c, photo = guests.read(b.get("card") if isinstance(b, dict) else None)
+    except ValueError as e:  # guests.read says what's wrong; a file that isn't JSON at all gets the plain answer
+        raise HTTPException(400, str(e) if "card" in str(e) else "That isn't a RockWizard profile card")
+    name, k = c["name"], social.key_of(c["name"])
+    if c["id"] == identity.profile_id():
+        raise HTTPException(400, "That's your own card")
+    if k == social.key_of(owner_name()):
+        raise HTTPException(400, f"That card is for someone called {name}, the same name as you. "
+                                 "Two people with one name can't both be here yet.")
+    other = next((g for g in guests.all_guests() if social.key_of(g["card"]["name"]) == k and g["card"]["id"] != c["id"]), None)
+    if other:
+        raise HTTPException(400, f"Another {name} is already a guest here, from a different RockWizard")
+    old = guests.get(c["id"])
+    local = any(social.key_of(d.get("name", "")) == k for d in devices().values())
+    if local and social.person_id(name) != c["id"] and not b.get("same"):
+        raise HTTPException(409, f"{name} is already here. Same person? Only say yes if this card is from {name}'s own RockWizard.")
+    if old and social.key_of(old["card"]["name"]) != k:  # they renamed themselves at home
+        social.claim_person(old["card"]["name"], secrets.token_hex(16))
+    social.claim_person(name, c["id"])
+    guests.save(c)
+    _guest_look(name, c, photo)
+    return {"name": name, "updated": bool(old), "guests": guest_list(request)}
+
+
+@app.delete("/api/guests/{pid}")
+def guest_remove(pid: str, request: Request):
+    """Take someone's card off this app. Someone who also has a phone here stays, as a local person."""
+    require_owner(request)
+    rec = guests.remove(pid)
+    if not rec:
+        raise HTTPException(404, "That guest isn't here")
+    social.claim_person(rec["card"]["name"], secrets.token_hex(16))
+    return guest_list(request)
 
 
 def _yarg_person(profile_id: str, player: str, people: list[str]) -> str | None:
