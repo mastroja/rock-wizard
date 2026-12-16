@@ -49,6 +49,17 @@ def read(p: Path) -> str:
     return p.read_text(encoding="utf-8", errors="replace").replace("\r", "\n") if p.exists() else ""
 
 
+# steps that write to their log at least every few minutes; the rest can go quiet for a while
+QUICK = {"encore_separate", "encore_mert_own", "encore_mert_sep", "r17_mert_bass_extract"}
+
+
+def stalled(logname, quick) -> bool:
+    """True when neither the step's log nor run.log has changed for far longer than the step ever
+    stays quiet: the run died (a crash or restart killed it) rather than still working."""
+    newest = max((p.stat().st_mtime for p in (V3 / f"{logname}.log", LOG) if p.exists()), default=0)
+    return time.time() - newest > (45 if quick else 180) * 60
+
+
 def live(sid, logname, total):
     """(fraction done, hours left, detail) for a running step, from its own log; None if unknown."""
     text = read(V3 / f"{logname}.log")
@@ -103,6 +114,8 @@ def main():
             else:
                 left_h += est / 2
                 pct = 0.5 if st == "running" else 0.0
+            if st == "running" and stalled(logname, units or sid in QUICK):
+                st = "stalled"
             running = running or sid
         if st == "waiting":
             left_h += est
@@ -110,7 +123,8 @@ def main():
         have += est * pct
         steps.append({"id": sid, "part": part, "label": label, "state": st, "pct": round(pct, 4), "detail": detail, "hours": est})
 
-    state = "done" if "v3 part 17 training done" in log else "failed" if failed else "paused" if paused else "running"
+    state = ("done" if "v3 part 17 training done" in log else "failed" if failed else "paused" if paused
+             else "stalled" if any(s["state"] == "stalled" for s in steps) else "running")
     eta = datetime.now() + timedelta(hours=left_h)
     out = json.dumps({
         "run": "Run 17",

@@ -9,6 +9,11 @@ notes(folder) -> {"length": seconds, "parts": {"guitar": [[time, lanes, hold, ti
   an open note. Drums: bit 0 is the kick and bits 1-4 are red, yellow, blue, green.
   hold is the sustain in seconds (0 for a plain note); tick is where it sits in the chart file
   (what chc.fixes edits by).
+
+A notes.mid chart also gives "beats" (the time of every beat, for sustain lengths) and "hopo": per
+guitar or bass part, {tick: how the game plays that chord} for those that aren't a plain strum:
+  "H" forced hammer-on, "S" forced strum (a chord that would have been a hammer-on), "T" tap,
+  "h" a hammer-on the game makes by itself (one note, a new fret, close behind the last chord).
 """
 import bisect
 import re
@@ -24,6 +29,7 @@ CHART_PARTS = {"ExpertSingle": "guitar", "ExpertDoubleBass": "bass", "ExpertDoub
                "ExpertDrums": "drums"}
 EXPERT = 96
 OPEN = 32  # bit 5
+FORCE_HOPO, FORCE_STRUM, TAP = EXPERT + 5, EXPERT + 6, 104
 
 
 class _Clock:
@@ -52,7 +58,28 @@ def _pack(hits: dict, clock: _Clock, min_hold: int) -> list:
     return out
 
 
-def _from_mid(path: Path, delay: float) -> dict:
+def _hopo(hits: dict, marks: list, tpq: int) -> dict:
+    """{tick: "H" | "S" | "T" | "h"} for the chords that aren't a plain strum (see the module doc).
+    marks: (start, note, end) of the force and tap markers; a marker covers the chords starting in it."""
+    ticks, out, prev = sorted(hits), {}, None
+    force = {}
+    for a, n, b in marks:
+        for k in ticks[bisect.bisect_left(ticks, a):bisect.bisect_left(ticks, max(b, a + 1))]:
+            if force.get(k) != TAP:  # a tap wins over a force marker
+                force[k] = n
+    for k in ticks:
+        lanes = hits[k][0]
+        natural = prev is not None and lanes & (lanes - 1) == 0 and lanes != prev[1] and k - prev[0] <= tpq // 3 + 1
+        f = force.get(k)
+        code = "T" if f == TAP else "H" if f == FORCE_HOPO and not natural else "S" if f == FORCE_STRUM and natural \
+            else "h" if natural and f != FORCE_STRUM else ""
+        if code:
+            out[k] = code
+        prev = (k, lanes)
+    return out
+
+
+def _from_mid(path: Path, delay: float, extra: dict | None = None) -> dict:
     mid = mido.MidiFile(str(path), clip=True)
     tpq = mid.ticks_per_beat
     tempos, tracks = [], {}
@@ -70,13 +97,15 @@ def _from_mid(path: Path, delay: float) -> dict:
     for inst, t in tracks.items():
         drums = inst == "drums"
         opens = any(m.is_meta and m.type == "text" and "ENHANCED_OPENS" in m.text for m in t)
-        on, hits, tick = {}, {}, 0
+        on, hits, tick, marks = {}, {}, 0, []
         for m in t:
             tick += m.time
             if m.type == "note_on" and m.velocity:
                 on.setdefault(m.note, tick)
             elif m.type in ("note_on", "note_off") and m.note in on:
                 start, n = on.pop(m.note), m.note
+                if not drums and n in (FORCE_HOPO, FORCE_STRUM, TAP):
+                    marks.append((start, n, tick))
                 if drums:
                     bit = 1 if n in (95, 96) else 1 << (min(n, 100) - 96) if 97 <= n <= 101 else 0
                 else:
@@ -87,6 +116,12 @@ def _from_mid(path: Path, delay: float) -> dict:
                     h[1] = max(h[1], 0 if drums else tick - start)
         if hits:
             parts[inst] = _pack(hits, clock, tpq // 3)
+            if extra is not None and not drums:
+                extra.setdefault("hopo", {})[inst] = _hopo(hits, marks, tpq)
+    if extra is not None:
+        last = max((k for k in clock.ticks), default=0)
+        end = max([last] + [p[-1][3] + tpq * 4 for p in parts.values() if p])
+        extra["beats"] = [round(clock.sec(k), 3) for k in range(0, end + 1, tpq)]
     return parts
 
 
@@ -142,8 +177,9 @@ def notes(folder: Path) -> dict:
     except ValueError:
         delay = 0.0
     mid, chart = folder / "notes.mid", folder / "notes.chart"
+    extra = {}
     if mid.exists():
-        parts = _from_mid(mid, delay)
+        parts = _from_mid(mid, delay, extra)
     elif chart.exists():
         parts = _from_chart(chart, delay)
     else:
@@ -156,4 +192,4 @@ def notes(folder: Path) -> dict:
         length = float(ini.get("song_length", "0") or 0) / 1000
     except ValueError:
         length = 0.0
-    return {"length": round(max(length, last + 2), 2), "parts": parts}
+    return {"length": round(max(length, last + 2), 2), "parts": parts} | extra

@@ -834,5 +834,9 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
 .hw-sec select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
 .chipbtn { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; }
 .chipbtn.on { background: rgba(168, 85, 247, .35); border-color: rgba(168, 85, 247, .9); }
+.chipbtn:disabled { opacity: .4; cursor: default; }
+.hw-note { display: flex; flex-direction: column; gap: 2px; }
+.hw-opts { gap: 6px; align-items: center; margin-top: 6px; }
+.hw-opts > .faint { min-width: 64px; }
 .sec-said { font-size: 13px; color: var(--muted, #b9b9d0); }
 .hw-fix { max-height: 46vh; overflow-y: auto; }

@@ -3413,8 +3413,11 @@ async function openHighway(s, show) {
   if (!parts.length) { msg.innerHTML = `<span class="chip">This chart has no guitar, bass or drums part to show.</span>`; return; }
   msg.remove();
   // every note remembers what it is in the chart file: "t<tick>", or "a<n>" for one added here
+  // and, on guitar and bass, how it's played (n[7]: chc.preview's hammer-on codes, "" a plain strum),
+  // with the sustain and that code as the chart has them (n[8], n[9]) to know when a fix is undone
   let added = 0;
-  parts.forEach((k) => { data.parts[k].forEach((n) => { n[4] = "t" + n[3]; }); st.fix[k] = new Map(); st.seen[k] = new Set(); });
+  const mark = (k) => { const hp = (data.hopo || {})[k] || {}; data.parts[k].forEach((n) => { n[4] = "t" + n[3]; n[7] = hp[n[3]] || ""; n[8] = n[2]; n[9] = n[7]; }); };
+  parts.forEach((k) => { mark(k); st.fix[k] = new Map(); st.seen[k] = new Set(); });
   st.spots = data.spots ? data.spots.spots || {} : null;
   const setPart = (k) => {
     st.part = k; st.notes = data.parts[k]; st.sel = null; st.check = null;
@@ -3467,10 +3470,39 @@ async function openHighway(s, show) {
     const m = st.fix[st.part], sp = spotNow();
     const tag = (e) => (why ? { ...e, spot: why } : sp && Math.abs(n[0] - sp.t) < 0.3 ? { ...e, spot: sp.kind } : e);
     for (const [k, v] of m) if (v.op === "ok" && (v.tick === n[3] || (v.time !== undefined && Math.abs(v.time - n[0]) < 0.09))) m.delete(k);
+    const forced = n[7] === "H" || n[7] === "S" ? { hopo: hopoSet(n[7]) } : {};
     if (n[4][0] === "a") {
-      if (mask) m.set(n[4], tag({ op: "add", time: n[0], mask, ...(n[2] > 0 ? { hold: n[2] } : {}), ...(n[6] ? { toms: n[6] } : {}) })); else m.delete(n[4]);
-    } else if (mask === n[5]) m.delete(n[4]);  // back to how the chart has it
-    else m.set(n[4], tag(mask ? { op: "set", tick: n[3], mask } : { op: "delete", tick: n[3] }));
+      if (mask) m.set(n[4], tag({ op: "add", time: n[0], mask, ...(n[2] > 0 ? { hold: n[2] } : {}), ...(n[6] ? { toms: n[6] } : {}), ...forced })); else m.delete(n[4]);
+      return;
+    }
+    const holdCh = Math.abs(n[2] - n[8]) > 0.005, hopoCh = hopoSet(n[7]) !== hopoSet(n[9]);
+    if (mask === (n[5] ?? n[1]) && !holdCh && !hopoCh) m.delete(n[4]);  // back to how the chart has it
+    else m.set(n[4], tag(mask ? { op: "set", tick: n[3], mask, ...(holdCh ? { hold: n[2] } : {}), ...(hopoCh ? { hopo: hopoSet(n[7]) } : {}) }
+      : { op: "delete", tick: n[3] }));
+  };
+  // ---- sustains and hammer-ons (guitar and bass) ----
+  const hopoSet = (code) => (code === "H" ? "hopo" : code === "S" ? "strum" : code === "T" ? "tap" : "auto");
+  const autoCode = (n) => (n[4][0] !== "t" ? "" : n[9] === "S" ? "h" : n[9] === "H" ? "" : n[9]);  // what the game does unforced
+  const beatAt = (t) => {  // the beat a time falls on, fractions included
+    const b = data.beats || []; if (b.length < 2) return t * 2;
+    let lo = 0, hi = b.length - 1; while (lo < hi - 1) { const m = (lo + hi) >> 1; b[m] <= t ? lo = m : hi = m; }
+    return lo + (t - b[lo]) / (b[lo + 1] - b[lo]);
+  };
+  const timeAtBeat = (x) => { const b = data.beats || []; if (b.length < 2) return x / 2; const i = Math.max(0, Math.min(b.length - 2, Math.floor(x))); return b[i] + (x - i) * (b[i + 1] - b[i]); };
+  const holdFor = (n, beats) => {  // seconds of sustain: so many beats, or up to a 16th before the next chord
+    if (beats === "next") { const nx = st.notes.find((x) => x[0] > n[0] + 0.001); return nx ? Math.max(0, timeAtBeat(beatAt(nx[0]) - 0.25) - n[0]) : 0; }
+    return beats ? timeAtBeat(beatAt(n[0]) + beats) - n[0] : 0;
+  };
+  const setHold = (n, hold) => {
+    snapshot();
+    if (n[5] === undefined && n[4][0] === "t") n[5] = n[1];
+    n[2] = Math.max(0, Math.round(hold * 1000) / 1000); record(n, n[1]); fixBar();
+  };
+  const setHopo = (n, v) => {
+    if (n[7] === "T") return;
+    snapshot();
+    if (n[5] === undefined && n[4][0] === "t") n[5] = n[1];
+    n[7] = v === "hopo" ? "H" : v === "strum" ? "S" : autoCode(n); record(n, n[1]); fixBar();
   };
   const setMask = (n, mask) => {
     snapshot();
@@ -3549,6 +3581,7 @@ async function openHighway(s, show) {
     else {
       record(n, 0); st.notes.splice(st.notes.indexOf(n), 1);
       const m = [Math.round(t * 1000) / 1000, mask, n[2], null, "a" + (++added)];
+      if (n[7] === "H" || n[7] === "S") m[7] = n[7];
       let i = 0; while (i < st.notes.length && st.notes[i][0] < m[0]) i++;
       st.notes.splice(i, 0, m); record(m, mask); st.sel = m[4];
     }
@@ -3620,7 +3653,8 @@ async function openHighway(s, show) {
     for (const k of todo) {
       try {
         const r = await post("/api/chart/fix", { folder: s.folder, part: k, edits: [...st.fix[k].values()] });
-        data.parts[k] = r.parts[k] || []; data.parts[k].forEach((n) => { n[4] = "t" + n[3]; });
+        data.hopo = r.hopo || data.hopo; data.beats = r.beats || data.beats;
+        data.parts[k] = r.parts[k] || []; mark(k);
         st.fix[k] = new Map();
         const said = [r.fixes ? `${r.fixes} fix${r.fixes === 1 ? "" : "es"}` : "", r.checked ? `${r.checked} check${r.checked === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
         toast(`Saved ${said} on ${k}.${r.fixes ? " The old chart is in chart backups." : ""}`);
@@ -3629,6 +3663,21 @@ async function openHighway(s, show) {
     const was = st.check;
     st.undo = []; st.sel = null; setPart(st.part);
     if (was) goSpot(was.i);
+  };
+  const HOLDS = [[0, "None"], [0.5, "½ beat"], [1, "1 beat"], [2, "2 beats"], [4, "4 beats"], ["next", "To next note"]];
+  const noteOpts = (n) => {  // sustain and hammer-on for the picked guitar or bass chord
+    let lit = false;
+    const holds = HOLDS.map(([b, label]) => {
+      const h = holdFor(n, b), on = !lit && (b === 0 ? n[2] === 0 : Math.abs(h - n[2]) < 0.03), off = b === "next" && h < holdFor(n, 0.4);
+      if (on) lit = true;
+      return `<button class="chipbtn${on ? " on" : ""}" data-hold="${b}"${off ? " disabled" : ""}>${label}</button>`;
+    }).join("");
+    const how = n[7] === "H" ? "hopo" : n[7] === "S" ? "strum" : "auto", auto = autoCode(n);
+    const play = n[7] === "T" ? `<span class="faint">A tap note</span>`
+      : [["auto", `Auto${n[4][0] === "t" ? (auto === "h" ? " (hammer-on)" : " (strum)") : ""}`], ["hopo", "Hammer-on"], ["strum", "Strum"]]
+        .map(([v, label]) => `<button class="chipbtn${how === v ? " on" : ""}" data-hopo="${v}" title="H switches">${label}</button>`).join("");
+    return `<div class="row wrap hw-opts"><span class="faint">Sustain${n[2] > 0 ? ` ${n[2].toFixed(2)} s` : ""}</span>${holds}</div>
+      <div class="row wrap hw-opts"><span class="faint">Play as</span>${play}</div>`;
   };
   function fixBar() {
     if (!data.fixable) return;
@@ -3687,14 +3736,16 @@ async function openHighway(s, show) {
     }
     const secBtn = !st.check && !st.playing && data.redo ? `<button class="btn small" id="secgo" title="Say what's off in a stretch of the song, and it's charted again that way">Describe a section</button>` : "";
     bar.innerHTML = `${banner}` + (st.playing && !count && !st.check ? `<span class="faint">Pause to fix notes.</span>`
-      : `${n && !st.playing ? `<div class="row wrap" style="gap:6px">${keys.map(([name, c], i) => `<button class="lanebtn${n[1] & (1 << bit(i)) ? " on" : ""}" data-lane="${i}" style="--c:${c}" title="${name} (${i + 1})">${name}</button>`).join("")}
-          <button class="btn small" id="fxdel" title="Delete">Delete</button></div>`
+      : `${n && !st.playing ? `<div class="hw-note"><div class="row wrap" style="gap:6px">${keys.map(([name, c], i) => `<button class="lanebtn${n[1] & (1 << bit(i)) ? " on" : ""}" data-lane="${i}" style="--c:${c}" title="${name} (${i + 1})">${name}</button>`).join("")}
+          <button class="btn small" id="fxdel" title="Delete">Delete</button></div>${drumsNow() ? "" : noteOpts(n)}</div>`
         : `<span class="faint">${st.playing ? "" : st.check ? (sp && sp.kind === "missing" ? "Tap a lane at the yellow line to add the missing note." : "") : "Tap a note to fix it, drag it to move it, or tap an empty spot on a lane to add one. ← → step through notes."}</span>`}
       <div class="row" style="gap:8px;margin-left:auto">${secBtn}${entry}${st.undo.length ? `<button class="btn small" id="fxundo">Undo</button>` : ""}
         ${count ? `<button class="btn small primary" id="fxsave">${saveLabel}</button>` : ""}</div>`);
     $$("[data-lane]", bar).forEach((b) => b.onclick = () => { const x = selNote(); if (x) setMask(x, x[1] ^ (1 << Number(b.dataset.lane))); });
     const on = (id, f) => { const b = $(id, bar); if (b) b.onclick = f; };
     on("#fxdel", () => { const x = selNote(); if (x) setMask(x, 0); });
+    $$("[data-hold]", bar).forEach((b) => b.onclick = () => { const x = selNote(), v = b.dataset.hold; if (x) setHold(x, holdFor(x, v === "next" ? v : Number(v))); });
+    $$("[data-hopo]", bar).forEach((b) => b.onclick = () => { const x = selNote(); if (x) setHopo(x, b.dataset.hopo); });
     on("#fxundo", undo);
     on("#fxsave", save);
     on("#spfind", findSpots);
@@ -3767,6 +3818,7 @@ async function openHighway(s, show) {
       else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
       else if (n && /^[1-5]$/.test(e.key)) setMask(n, n[1] ^ (1 << (Number(e.key) - 1)));
       else if (n && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); setMask(n, 0); }
+      else if (n && !drumsNow() && e.key.toLowerCase() === "h") { const order = ["auto", "hopo", "strum"], cur = n[7] === "H" ? 1 : n[7] === "S" ? 2 : 0; setHopo(n, order[(cur + 1) % 3]); }
     }
   };
   document.addEventListener("keydown", st.onKey);
@@ -3825,6 +3877,7 @@ async function openHighway(s, show) {
     const wide = (mask) => (drums ? mask & 1 : mask & 32);  // a kick or an open note: a bar across the board
     for (let i = shown.length - 1; i >= 0; i--) {  // far notes first, so near ones sit on top
       const [nt, mask, hold] = shown[i], dt = nt - t, ls = bits(mask), picked = editing && shown[i][4] === st.sel;
+      const hp = drums ? "" : shown[i][7] || "", hopo = hp === "H" || hp === "h" || hp === "T";
       if (hold > 0) {  // the tail of a held note
         const d1 = Math.max(dt, 0), d2 = Math.min(dt + hold, HW_AHEAD);
         if (d2 > d1) ls.forEach((l) => {
@@ -3850,7 +3903,9 @@ async function openHighway(s, show) {
         const rx = laneW * 0.4 * k, ry = rx * 0.55, x = X(l, dd);
         ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fillStyle = colors[l]; ctx.fill();
         ctx.lineWidth = Math.max(1, 2 * k); ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.stroke();
-        ctx.beginPath(); ctx.ellipse(x, y - ry * 0.12, rx * 0.5, ry * 0.5, 0, 0, 7); ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fill();
+        ctx.beginPath(); ctx.ellipse(x, y - ry * 0.12, rx * 0.5, ry * 0.5, 0, 0, 7);
+        if (hopo) { ctx.fillStyle = "rgba(12,13,26,.9)"; ctx.fill(); ctx.lineWidth = Math.max(1, 1.6 * k); ctx.strokeStyle = hp === "T" ? "#c4b5fd" : "#fff"; ctx.stroke(); }
+        else { ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fill(); }
       });
       if (picked) {  // the chord being fixed: a ring round the whole moment, empty lanes included
         const rx = laneW * 0.46 * k, ry = rx * 0.6;

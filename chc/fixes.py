@@ -7,9 +7,15 @@ orange and bit 5 an open note; drums bit 0 is the kick and bits 1-4 red, yellow,
   {"op": "set", "tick": t, "mask": m}     the chord on tick t becomes these lanes (0 removes it)
   {"op": "delete", "tick": t}             the chord on tick t goes
   {"op": "add", "time": s, "mask": m}     a new chord at s seconds, on the nearest 16th or
-                                          12th-of-a-beat (merged into a chord already there)
+                                          third of a beat, never less than a 16th from another
+                                          chord (merged into it when that one is nearest)
   {"op": "ok", "tick": t}                 the chord on tick t is right as it is (a check spot)
   {"op": "ok", "time": s}                 no note belongs here (a check spot the model nearly filled)
+
+On guitar and bass a "set" or "add" may also say
+  "hold": s       the sustain, in seconds (0: a plain note)
+  "hopo": h       "hopo" forces a hammer-on, "strum" a strum, "auto" lets the game decide
+A set that only changes those keeps the lanes it has.
 
 Any edit may say which check spot it came from ("spot": note, frets or missing, chc.spots). "ok"
 changes nothing in the chart; when every edit is one, the chart file isn't touched at all.
@@ -35,6 +41,7 @@ LOG = Path(__file__).resolve().parent.parent / "data" / "fixes.jsonl"
 INSTS = ("guitar", "bass", "drums")
 EXPERT = chart.DIFF_BASE["expert"]
 OPEN_NOTE, OPEN_BIT = EXPERT - 1, 5
+FORCE = {"hopo": EXPERT + 5, "strum": EXPERT + 6}  # Expert's force markers; "auto" is neither
 
 
 class Refused(ValueError):
@@ -58,9 +65,18 @@ def _mask(notes: dict, drums: bool, opens: bool) -> int:
     return sum(1 << b for b in {_bit(n, drums, opens) for n in notes} if b is not None)
 
 
-def _snap(tm, t: float) -> int:
+def _snap(tm, t: float, taken=()) -> int:
+    """The tick a note tapped at t seconds goes on: the nearest 16th or third of a beat. With the
+    chart's chords (`taken`), never a tick less than a 16th from one of them: a 16th and a triplet
+    line can sit 40 or 80 ticks apart, too close to play, so the tap then joins that chord or goes
+    on the nearest line clear of it, whichever is nearer."""
     raw = tm.raw_tick(t)
-    return min((int(round(raw / g)) * g for g in (chart.GRID, chart.TPQ // 3)), key=lambda c: abs(c - raw))
+    grids = (chart.GRID, chart.TPQ // 3)
+    cands = [int(round(raw / g)) * g for g in grids]  # first: what it always snapped to
+    cands += [int(raw // g) * g + k * g for g in grids for k in (-1, 0, 1, 2)]
+    near = [c for c in taken if abs(c - raw) < 2 * chart.GRID]
+    clear = [c for c in cands if c >= 0 and all(c == k or abs(c - k) >= chart.GRID for k in taken)]
+    return min(clear + near, key=lambda c: abs(c - raw))
 
 
 def _read(folder: Path, inst: str):
@@ -128,11 +144,32 @@ def _no_overlap(expert: dict) -> None:
             last[n] = tick
 
 
-def _with_expert(track, name: str, expert: dict, drums: bool, opens: bool, toms=()) -> mido.MidiTrack:
-    """The track with its Expert lane notes replaced by `expert`; every other message as it was."""
+def _forces(track, forces: dict) -> list:
+    """Expert's force markers as (start, note, end) once the chords in `forces` ({tick: "hopo",
+    "strum" or "auto"}) are set: a marker spanning one of them is cut around it."""
+    out = []
+    for a, n, b in rechart._spans(track):
+        if n not in FORCE.values():
+            continue
+        cuts = sorted(k for k in forces if a <= k < max(b, a + 1))
+        for k in cuts:
+            if k > a:
+                out.append((a, n, k))
+            a = k + 1
+        if not cuts or a < b:
+            out.append((a, n, max(b, a + 1)))
+    return out + [(k, FORCE[v], k + 1) for k, v in forces.items() if v in FORCE]
+
+
+def _with_expert(track, name: str, expert: dict, drums: bool, opens: bool, toms=(), forces=None) -> mido.MidiTrack:
+    """The track with its Expert lane notes replaced by `expert`, and hammer-ons forced or freed
+    on the chords in `forces`; every other message as it was."""
+    redo = set(FORCE.values()) if forces else set()
     msgs = [(tick, m) for tick, m in rechart._abs(track)
             if m.type not in ("track_name", "end_of_track")
-            and not (m.type in ("note_on", "note_off") and _bit(m.note, drums, opens) is not None)]
+            and not (m.type in ("note_on", "note_off") and (_bit(m.note, drums, opens) is not None or m.note in redo))]
+    for a, n, b in (_forces(track, forces) if forces else ()):
+        msgs += [(a, mido.Message("note_on", note=n, velocity=100)), (b, mido.Message("note_off", note=n, velocity=0))]
     for a, notes in expert.items():
         for n, b in notes.items():
             msgs += [(a, mido.Message("note_on", note=n, velocity=100)), (max(b, a + 1), mido.Message("note_off", note=n, velocity=0))]
@@ -164,11 +201,11 @@ def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True) ->
     name, drums, opens = rechart.TRACK[inst], inst == "drums", rechart._has_opens(track)
     expert = chords(track, drums, opens)
     plain = 1  # what RockWizard writes for a note with no sustain
-    log, toms = [], set()
+    log, toms, forces = [], set(), {}
     for e in edits:
         op = e.get("op")
         if op == "add":
-            tick = _snap(tm, float(e["time"]))
+            tick = _snap(tm, float(e["time"]), expert)
         else:
             tick = int(e.get("tick", -1))
             if tick not in expert:
@@ -181,6 +218,13 @@ def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True) ->
             raise Refused("This chart has no open notes")
         if mask >> (5 if drums else 6):
             raise Refused("That isn't a lane on this part")
+        hold, hopo = e.get("hold"), e.get("hopo")
+        if op == "delete" or drums:
+            hold = hopo = None
+        if hopo is not None and hopo not in ("auto", *FORCE):
+            raise Refused(f"Unknown hammer-on setting: {hopo}")
+        if hold is not None:
+            hold = max(0.0, float(hold))
         if op == "add":
             if drums:  # only lanes that are new here: a hit already there keeps what it is
                 toms |= {(tick, lane) for lane in chart.TOM_MARK if e.get("toms", 0) & (1 << lane) and not before & (1 << lane)}
@@ -190,14 +234,24 @@ def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True) ->
             expert.pop(tick, None)
         else:
             end = max(old.values(), default=tick + plain)
-            if op == "add" and not old and e.get("hold"):
-                end = max(end, int(tm.raw_tick(float(e["time"]) + float(e["hold"]))))
+            if op == "add" and not old and hold:
+                end = max(end, int(tm.raw_tick(float(e["time"]) + hold)))
             keep = {n: b for n, b in old.items() if (1 << _bit(n, drums, opens)) & mask}
             have = {_bit(n, drums, opens) for n in keep}
             keep |= {_note(b): end for b in range(6) if mask & (1 << b) and b not in have}
+            if hold is not None and (op == "set" or old):  # the whole chord gets the sustain asked for
+                to = int(round(tm.raw_tick(tm.time(tick) + hold))) if hold > 0 else tick + plain
+                keep = {n: max(to, tick + plain) for n in keep}
             expert[tick] = keep
-        log.append({"op": op, "tick": tick, "time": round(tm.time(tick), 3), "before": before, "after": mask,
-                    "spot": e.get("spot") or ""})
+            if hopo is not None:
+                forces[tick] = hopo
+        row = {"op": op, "tick": tick, "time": round(tm.time(tick), 3), "before": before, "after": mask,
+               "spot": e.get("spot") or ""}
+        if hold is not None:
+            row["hold"] = round(hold, 3)
+        if hopo is not None:
+            row["hopo"] = hopo
+        log.append(row)
     for e in oks:  # checked and right as it is (after the fixes above)
         if "tick" in e:
             tick = int(e["tick"])
@@ -210,17 +264,17 @@ def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True) ->
                     "spot": e.get("spot") or ""})
     if edits:
         _no_overlap(expert)
-    saved = _save(folder, mid, track, name, inst, expert, drums, opens, tm, toms) if edits else None
+    saved = _save(folder, mid, track, name, inst, expert, drums, opens, tm, toms, forces) if edits else None
     if record:
         _log(folder, inst, by, log)
     return {"fixes": len(edits), "checked": len(oks), "backup": str(saved) if saved else ""}
 
 
 def _save(folder: Path, mid, track, name: str, inst: str, expert: dict, drums: bool, opens: bool, tm,
-          toms=()) -> Path:
+          toms=(), forces=None) -> Path:
     """Write the fixed Expert part (Hard, Medium and Easy made again from it); returns the backup."""
     # Hard, Medium and Easy again, from the fixed Expert
-    fixed = _with_expert(track, name, expert, drums, opens, toms)
+    fixed = _with_expert(track, name, expert, drums, opens, toms, forces)
     timed = (rechart._hand_hits if drums else rechart._hand_fretted)(fixed, tm)
     built = chart.by_difficulty(timed, tm, chart.drum_notes if drums else chart.guitar_notes, inst) if timed else {}
     ev = chart._events({lv: built[lv] for lv in rechart.DIFFS[1:] if lv in built}, drums=drums)
