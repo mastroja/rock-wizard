@@ -641,6 +641,23 @@ def already_have(artist: str, title: str, queued: bool = True) -> list[dict]:
     return found
 
 
+def mark_have(songs: list) -> list:
+    """Say, for each of a friend's songs (dicts with artist and title), whether it's already here (in the game,
+    on the shelf, in staging or waiting in the queue): sets s["have"]. Indexed by title, so a card of
+    thousands of songs is quick."""
+    pairs = [(r["artist"], r["title"]) for r in song_index() + _people["shelf"]]
+    pairs += [(j.args.get("artist", ""), j.args.get("title", "")) for j in list(jobs.values())
+              if j.kind == "convert" and j.status in ("queued", "running")]
+    idx: dict = {}
+    for a, t in pairs:
+        for k in library._title_keys(t):
+            idx.setdefault(k, set()).add((a, t))
+    for s in songs:
+        cand = {c for k in library._title_keys(s.get("title", "")) for c in idx.get(k, ())}
+        s["have"] = any(library.same_song(s.get("artist", ""), s.get("title", ""), a, t) for a, t in cand)
+    return songs
+
+
 WHERE = {"quickplay": "in the game", "shelf": "on the shelf", "staging": "in staging", "queue": "already in the queue"}
 
 
@@ -1950,6 +1967,8 @@ def profile(name: str, request: Request):
     home = guests.get(social.person_id(p["name"])) if p.get("guest") else None
     if home:  # what they did on their own RockWizard, from their card; it never counts on the boards here
         extra["home"] = {k: v for k, v in home["card"].items() if k not in ("what", "v", "look")} | {"updated": home["updated"]}
+        if extra["home"].get("songs"):
+            mark_have(extra["home"]["songs"])
     return p | {"songs": songs, "bands": mine, "scores": _scores_out(social.scores_of(p["name"])),
                 "theme": social.theme_of(p["name"]), "home_label": social.home_of(p["name"])} | extra
 

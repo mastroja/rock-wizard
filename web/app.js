@@ -2755,12 +2755,33 @@ document.addEventListener("click", (e) => {
 });
 let prof = { name: "", shown: 60, q: "", where: "all" };
 
+// "Chart it for me": a friend's song, made on your own PC from your own audio. Their chart and audio never move:
+// only the song's name does. It takes the best YouTube match, like Create's "Best match"; the queue shows it
+// working and it can be stopped there.
+async function chartForMe(artist, title, btn) {
+  const was = btn.textContent;
+  btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`;
+  try {
+    const r = await api("/api/search?" + qs({ q: `${artist} - ${title}` }));
+    const v = (r.videos || []).find((x) => x.best) || (r.videos || [])[0];
+    if (!v) { toast("Couldn't find it on YouTube. Try Create to look yourself"); btn.disabled = false; btn.textContent = was; return; }
+    const job = await startChart({ url: v.url, artist, title });
+    if (job) { toast(`Charting ${artist} – ${title}`); location.hash = "queue"; } else { btn.disabled = false; btn.textContent = was; }
+  } catch (e) { toast(`Couldn't start it: ${e.message}`); btn.disabled = false; btn.textContent = was; }
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-askfor]");
+  if (b && !e.defaultPrevented) { e.preventDefault(); chartForMe(b.dataset.a, b.dataset.t, b); }
+});
+
 // A guest's own RockWizard, from their card: what they chose to share from home (never on the boards here).
 function homeHTML(name, h) {
   const more = (rows, n, row) => rows.slice(0, n).map(row).join("")
     + (rows.length > n ? `<details><summary class="faint" style="cursor:pointer;margin:8px 0">Show all ${rows.length}</summary>${rows.slice(n).map(row).join("")}</details>` : "");
   const song = (s) => `<div class="item"><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(s.title || "Unknown song")}</div>
-      <div class="faint ellipsis">${esc(s.artist || "Unknown artist")}</div>${tiersHTML(s.parts)}</div>${s.live ? WHERE.quickplay : ""}</div>`;
+      <div class="faint ellipsis">${esc(s.artist || "Unknown artist")}</div>${tiersHTML(s.parts)}</div>${s.live ? WHERE.quickplay : ""}
+      ${s.have ? `<span class="chip green" title="This song is already on your RockWizard">In your songs</span>`
+        : s.title && s.artist ? `<button class="btn small" data-askfor data-a="${esc(s.artist)}" data-t="${esc(s.title)}" title="Your PC makes it from your own audio">Chart it for me</button>` : ""}</div>`;
   const score = (x) => `<div class="item"><div class="grow" style="min-width:0"><div class="t ellipsis">${esc(x.title || "Unknown song")}</div>
       <div class="faint ellipsis">${esc(x.artist || "Unknown artist")}</div><span class="chip" style="margin-top:5px">${cap(x.diff)} ${x.inst}</span></div>
       <div class="pctcol"><b style="color:${pctColor(x.pct)}">${pctTxt(x.pct)}</b>${pctBar(x.pct)}<span class="faint">${x.t ? since(x.t) : ""}</span></div></div>`;
