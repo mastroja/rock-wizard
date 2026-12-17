@@ -6,8 +6,8 @@ compatibility_date = "2026-11-01"
 # Where it answers (Cloudflare adds the DNS record itself)
 routes = [
   { pattern = "hub.rockwizard.org", custom_domain = true },
-  # The relay: <handle>.rockwizard.org. Turn this on only after adding the wildcard DNS record (see README.md, "The relay").
-  # { pattern = "*.rockwizard.org/*", zone_name = "rockwizard.org" },
+  # The relay: <handle>.rockwizard.org (needs the proxied wildcard DNS record, see README.md, "The relay").
+  { pattern = "*.rockwizard.org/*", zone_name = "rockwizard.org" },
 ]
 
 [vars]
