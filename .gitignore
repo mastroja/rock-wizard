@@ -8,3 +8,5 @@ logs/
 tools/sepenv/
 models/sep/
 models/mert/
+installer/stage/
+installer/out/
