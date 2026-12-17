@@ -28,12 +28,12 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, updater, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 CONFIG = library.config_path()  # shared with the earlier desktop app
-PORT = 8765
+PORT = int(os.environ.get("ROCKWIZARD_PORT") or 8765)  # the env var is for tests, which run beside the real app
 AUDIO_EXT = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".opus", ".aac", ".wma"}
 STEM_NAMES = {"bass", "drums", "other", "vocals", "guitar", "piano", "keys", "song", "crowd", "preview",
               "rhythm", "drums_1", "drums_2", "drums_3", "drums_4", "no_vocals", "instrumental"}
@@ -1790,7 +1790,7 @@ def status():
         training = {"last": last, "running": lock.exists() and "done" not in last.split(" ")[-8:]}
     busy = any(j.status == "running" for j in jobs.values())
     queued = sum(1 for j in jobs.values() if j.status == "queued")
-    return {"busy": busy, "queued": queued, "training": training, "sync": syncthing_status(),
+    return {"version": updater.version(), "busy": busy, "queued": queued, "training": training, "sync": syncthing_status(),
             "activity": social.last_id(), "social": social.rev()}
 
 
@@ -3313,6 +3313,64 @@ app.mount("/static", StaticFiles(directory=WEB), name="static")
 _uvicorn = None  # the running uvicorn.Server, so /api/server/stop can end it cleanly
 
 
+def _update_busy() -> bool:
+    """Is anything being made? Restarting for an update would end it."""
+    return any(j.status in ("queued", "running") for j in list(jobs.values()))
+
+
+@app.get("/api/update")
+def update_info(request: Request):
+    require_owner(request)
+    return updater.state() | {"auto": cfg.get("update_check", True) is not False, "busy": _update_busy()}
+
+
+@app.post("/api/update/check")
+def update_check(request: Request):
+    """Look for a newer release now (a look happens by itself twice a day, unless switched off in Settings)."""
+    require_owner(request)
+    return updater.check(cfg) | {"auto": cfg.get("update_check", True) is not False, "busy": _update_busy()}
+
+
+@app.post("/api/update/auto")
+async def update_auto(request: Request):
+    require_owner(request)
+    cfg["update_check"] = bool((await request.json()).get("on"))
+    save_config(cfg)
+    return {"auto": cfg["update_check"]}
+
+
+@app.post("/api/update/apply")
+def update_apply(request: Request):
+    """Download what's new, check it, and restart on it. Refused while a chart is being made."""
+    require_owner(request)
+    if _update_busy():
+        raise HTTPException(409, "A chart is being made: update when it's done, so it isn't cut off")
+    if _uvicorn is None:
+        raise HTTPException(400, "This server wasn't started by RockWizard, so it can't restart itself")
+
+    def ready():
+        updater.relaunch(PORT)  # starts again once this server has let go of the port, and applies the update
+        threading.Timer(0.5, lambda: setattr(_uvicorn, "should_exit", True)).start()
+
+    why = updater.start_apply(cfg, ready)
+    if why:
+        raise HTTPException(400, why)
+    return {"started": True}
+
+
+def update_loop() -> None:
+    """Look for a new release a minute after starting, then every 12 hours (it fetches only the release's
+    name and file list). Never installs anything by itself."""
+    time.sleep(60)
+    while True:
+        try:
+            if cfg.get("update_check", True) is not False and not updater.is_dev():
+                updater.check(cfg)
+        except Exception:
+            pass
+        time.sleep(12 * 3600)
+
+
 @app.post("/api/server/stop")
 def server_stop(request: Request):
     """Stop the server (only from this PC: a phone couldn't start it again). Any running job ends too."""
@@ -3330,6 +3388,8 @@ def serve(host="0.0.0.0", port=PORT):
     _uvicorn = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
     threading.Thread(target=game_scores_watch, daemon=True).start()  # only in the real server, not on import
     threading.Thread(target=hub_loop, daemon=True).start()
+    threading.Thread(target=update_loop, daemon=True).start()
+    threading.Timer(8, updater.confirm).start()  # still up after 8 seconds: a just-installed update is good
     relay.start(cfg, port)  # connects only when the owner turned the relay on
     _uvicorn.run()
 

@@ -44,7 +44,7 @@ def tracked() -> list[Path]:
     return [f for f in files if f.parts[0] not in SKIP_TOP]
 
 
-def stage() -> int:
+def stage(version: str = "") -> int:
     if STAGE.parent.exists():
         shutil.rmtree(STAGE.parent)
     n = 0
@@ -57,6 +57,9 @@ def stage() -> int:
         (STAGE / "models").mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, STAGE / "models" / f.name)
         n += 1
+    if version:  # which release this is, and which installer made the tools (chc/updater.py reads both)
+        (STAGE / "VERSION").write_text(version + "\n", encoding="utf-8")
+        (STAGE / ".installer_version").write_text(version + "\n", encoding="utf-8")
     (STAGE / "installer").mkdir(exist_ok=True)
     for name in ("install.ps1", "requirements.lock.txt"):
         shutil.copy2(OUT / name, STAGE / "installer" / name)
@@ -70,7 +73,7 @@ def main() -> int:
     a = ap.parse_args()
     lock = lock_file()
     print(f"{lock.relative_to(ROOT)}: {len(lock.read_text().splitlines()) - 1} packages")
-    n = stage()
+    n = stage(a.version)
     size = sum(p.stat().st_size for p in STAGE.rglob("*") if p.is_file()) / 1e6
     print(f"staged {n} files, {size:.0f} MB in {STAGE.relative_to(ROOT)}")
     iscc = next((p for p in ISCC if p.exists()), None)

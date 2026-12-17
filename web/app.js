@@ -85,6 +85,7 @@ const THEMES = [
   ["outrun", "Outrun", "Neon grid at midnight", "Games and monsters"],
   ["hellfire", "Hellfire", "Rip and tear orange", "Games and monsters"],
   ["pocket", "Pocket", "Four shades of handheld green", "Games and monsters"],
+  ["alex", "Alex", "Godzilla Minus One: paper, brush ink, one red seal", "Games and monsters"],
 ];
 const themeName = (t) => (THEMES.find((x) => x[0] === t) || THEMES[0])[1];
 const homeText = (me) => me && (me.home || ((me.who || me.name) ? `${me.who || me.name}'s home base` : ""));
@@ -100,6 +101,81 @@ function applyTheme(theme, home) {
 const applyMyTheme = () => { const v = S.me.visiting; if (v) applyTheme(v.theme, v.home); else applyTheme(S.me.theme, homeText(S.me)); };
 const visitBanner = () => S.me.visiting ? `<div class="visitbar" role="status"><b>You're using ${esc(S.me.visiting.host)}'s RockWizard</b>
   <span>This is their PC, their songs and their charts. Your own RockWizard is separate.${S.me.visiting.back ? ` <a href="${esc(S.me.visiting.back)}">Back to mine</a>` : ""}</span></div>` : "";
+// ---------- updates ----------
+// A newer RockWizard on GitHub: the banner (owner only, once per version) and Me > Settings > Updates.
+const sizeMB = (b) => b >= 1e8 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`;
+const updDismissed = () => { try { return localStorage.getItem("rw-upd-no") || ""; } catch (e) { return ""; } };
+const updateBanner = () => {
+  const u = S.update;
+  if (!u || !u.available || u.dev || !S.me.owner || updDismissed() === u.latest) return "";
+  const act = u.needs_installer
+    ? (u.setup_url ? `<a class="btn small primary" href="${esc(u.setup_url)}">Download the new installer</a>` : "")
+    : `<button class="btn small primary" data-upd="apply">Update and restart</button>`;
+  return `<div class="visitbar updbar" role="status"><b>RockWizard ${esc(u.latest)} is ready</b>
+    <span>${u.needs_installer ? "This one needs the full installer." : `${u.download ? sizeMB(u.download) + " to download. " : ""}It restarts when it's done.`}</span>
+    ${act}<button class="btn small" data-upd="later">Not now</button></div>`;
+};
+async function loadUpdate(path) {
+  try { S.update = path ? await post(path) : await api("/api/update"); } catch (e) { /* offline or not the owner */ }
+  return S.update;
+}
+// download, check, restart: then wait for the new server and reload the page on it
+async function applyUpdate() {
+  const was = S.update && S.update.current;
+  const cover = document.createElement("div");
+  cover.className = "updbusy";
+  cover.innerHTML = `<div class="card"><div class="spinner"></div><h2 style="margin:12px 0 4px">Updating RockWizard</h2><div class="muted" id="updmsg">Starting…</div></div>`;
+  document.body.appendChild(cover);
+  const say = (t) => { const m = $("#updmsg"); if (m) m.textContent = t; };
+  try { await post("/api/update/apply"); } catch (e) { cover.remove(); toast(e.message); return; }
+  let down = false;
+  for (let i = 0; i < 900; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const st = await api("/api/status");
+      if (st.version && st.version !== was) { say("Done. Opening the new version…"); setTimeout(() => location.reload(), 600); return; }
+      if (down && st.version === was) { cover.remove(); toast("The update didn't go in. See Me > Settings > Updates"); return; }
+      const u = await api("/api/update");
+      if (u.progress.phase === "failed") { cover.remove(); toast(u.progress.error || "The update failed"); S.update = u; return; }
+      const p = u.progress;
+      say(p.phase === "downloading" ? `Downloading… ${p.total ? Math.round(100 * p.done / p.total) + "%" : ""}`
+        : p.phase === "checking" ? "Checking what was downloaded…" : "Restarting…");
+    } catch (e) { down = true; say("Restarting…"); }
+  }
+  cover.remove(); toast("The update is taking too long. Close and reopen RockWizard");
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-upd]");
+  if (!b) return;
+  if (b.dataset.upd === "apply") applyUpdate();
+  else if (b.dataset.upd === "later") { try { localStorage.setItem("rw-upd-no", S.update.latest); } catch (x) { /* private mode */ } render(); }
+});
+function updateCardHTML(u) {
+  const when = u.checked ? `checked ${since(u.checked)}` : "not checked yet";
+  let line;
+  if (u.dev) line = `This is a development copy: it updates with git.`;
+  else if (u.available) line = `<b>${esc(u.latest)} is available</b> (you have ${esc(u.current)}${u.download && !u.needs_installer ? `, ${sizeMB(u.download)} to download` : ""}).`;
+  else line = `You're up to date (${esc(u.current)}), ${when}.`;
+  const act = u.available && !u.dev ? (u.needs_installer
+    ? `<p class="faint" style="margin:6px 0">This version changes the tools RockWizard runs on, so it comes as a full installer. Your songs and settings stay.</p>
+       ${u.setup_url ? `<a class="btn small primary" href="${esc(u.setup_url)}">Download the installer</a>` : ""}`
+    : `<button class="btn small primary" data-upd="apply" ${u.busy ? "disabled title='A chart is being made'" : ""}>Update and restart</button>${u.busy ? ` <span class="faint">waiting for the chart that's being made</span>` : ""}`) : "";
+  return `<div class="card" id="updcard" data-stab="pc"><h2>Updates</h2><p style="margin-top:0" id="updline">${line}</p>
+    ${u.check_error ? `<p class="faint" style="color:var(--bad,#e5484d)">${esc(u.check_error)}</p>` : ""}${u.last_error ? `<p class="faint">${esc(u.last_error)}</p>` : ""}
+    ${u.available && u.notes ? `<details class="fold" style="margin:6px 0"><summary class="faint">What's new</summary><div class="faint" style="white-space:pre-wrap;margin-top:6px">${esc(u.notes)}</div></details>` : ""}
+    <div class="row" style="gap:8px;flex-wrap:wrap">${act}${u.dev ? "" : `<button class="btn small" id="updcheck">Check now</button>`}</div>
+    ${u.dev ? "" : `<label class="item check" style="border:0;padding:8px 0 0"><input type="checkbox" id="updauto" ${u.auto ? "checked" : ""}>
+      <div class="grow">Look for updates by itself<div class="faint">Twice a day it asks GitHub for the latest release's name. Nothing is installed until you press Update.</div></div></label>`}</div>`;
+}
+function wireUpdateCard() {
+  const c = $("#updcheck"), a = $("#updauto");
+  if (c) c.onclick = async () => {
+    c.disabled = true; c.textContent = "Looking…";
+    const u = await loadUpdate("/api/update/check");
+    if (u) { const old = $("#updcard"); if (old) { old.outerHTML = updateCardHTML(u); wireUpdateCard(); showSettingsTab(); } }
+  };
+  if (a) a.onchange = async () => { try { await post("/api/update/auto", { on: a.checked }); } catch (e) { a.checked = !a.checked; toast(e.message); } };
+}
 // the last theme straight away, so the app doesn't flash purple before /api/me answers
 try { applyTheme(localStorage.getItem("rw-theme") || "wizard", localStorage.getItem("rw-home") || ""); } catch (e) { /* private mode */ }
 const themeVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -437,7 +513,7 @@ function page(title, sub, body, actions = "") {
   $("#main").classList.toggle("enter", lastPage !== title);
   lastPage = title;
   delete $("#main").dataset.stabon;  // Settings sets it again (showSettingsTab)
-  $("#main").innerHTML = `${visitBanner()}<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${tabs}${body}`;
+  $("#main").innerHTML = `${visitBanner()}${updateBanner()}<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${tabs}${body}`;
 }
 const render = () => ((!owner() && view() === "library" ? renderCreate : { create: renderCreate, queue: renderQueue, songs: renderLive, staging: renderStaging, live: renderLive, party: renderParty, me: renderMe, library: renderLibrary, settings: renderSettings, profile: renderProfile, band: renderBand, gig: renderGig }[view()]) || renderCreate)();
 
@@ -2121,6 +2197,7 @@ async function renderSettings() {
     catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
   };
   }
+  { const u = await loadUpdate(); if (u) { $("#phone").insertAdjacentHTML("beforebegin", updateCardHTML(u)); wireUpdateCard(); } }
   const p = await api("/api/pairing"), unnamed = devs.filter((d) => !d.name);
   $("#phone").innerHTML = `<h2>Phones</h2>
     <p style="margin-top:0">To bring a phone in, scan a code with its camera. <button class="btn small primary" id="phoneinvite" style="margin-left:4px">Show the pairing code</button><br><span class="faint">The same code is under Friends &rarr; People &rarr; Invite someone.</span> ${p.public ? `RockWizard is online at <b>${esc(p.public.replace(/^https?:\/\//, ""))}</b>, so the code works anywhere.` : "At home this works over Wi-Fi; away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both."}</p>
@@ -4425,6 +4502,7 @@ function welcomeSetup(info) {
   if (!S.me.owner && !S.me.name) await askName();
   applyMyTheme();
   initPlaces();
+  if (S.me.owner) await loadUpdate();
   if (S.me.local) { try { const r = await api("/api/relay"); if (r.welcome) await welcomeSetup(r); } catch (e) { /* not now */ } }
   loadPeople().then(() => { if (["queue", "staging", "live"].includes(view())) render(); });  // names get their colours
   loadHearts();

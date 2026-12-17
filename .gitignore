@@ -11,3 +11,6 @@ models/mert/
 installer/stage/
 installer/out/
 .python314/
+
+# in-app updater work area
+.update/

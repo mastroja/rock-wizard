@@ -14,6 +14,12 @@ log = open(ROOT / "logs" / "rockwizard-server.log", "a", encoding="utf-8", buffe
 sys.stdout = sys.stderr = log  # pythonw has no console to write to
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
+from chc import updater  # noqa: E402  (standard library only: it runs before any other RockWizard code loads)
+
+_note = updater.finish_pending()  # an update downloaded earlier goes in now, while nothing is using the files
+if _note:
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), _note)
+
 from chc import server  # noqa: E402
 
 
