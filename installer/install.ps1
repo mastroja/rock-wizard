@@ -7,7 +7,7 @@ RockWizard installer: the heavy part. RockWizard-Setup.exe copies the app into -
 It needs Windows 10 or 11 and an internet connection, and no admin rights. It can be stopped and run
 again: each step leaves a marker in <Dir>\.install and is skipped next time. -DryRun lists the steps
 without doing them. What it fetches (about 8 GB in all):
-  Python 3.14 (python.org, kept inside <Dir>\python, nothing added to PATH),
+  Python 3.14, unless this PC already has one (then that one is used; otherwise from python.org, kept in <Dir>\python),
   PyTorch with CUDA 12.6 for an NVIDIA card, or the CPU build without one (download.pytorch.org),
   the app's Python packages at the exact versions it was built with (pypi.org),
   and the speech, Demucs and stem-separator models (OpenAI, Meta, GitHub), so the first chart is quick.
@@ -48,6 +48,10 @@ function Run($what, [scriptblock]$do) {
 }
 
 # ---- 0. checks ----
+if (-not $DryRun) {   # a log next to the app, for when something goes wrong
+  New-Item -ItemType Directory -Force (Join-Path $Dir 'logs') | Out-Null
+  try { Start-Transcript -Path (Join-Path $Dir 'logs\install.log') -Append | Out-Null } catch { }
+}
 Write-Host "RockWizard installer" -ForegroundColor Green
 Write-Host "Installing to: $Dir"
 if (-not [Environment]::Is64BitOperatingSystem) { throw "RockWizard needs 64-bit Windows." }
@@ -75,10 +79,35 @@ if ($useGpu) {
 }
 $torchIndex = if ($useGpu) { 'https://download.pytorch.org/whl/cu126' } else { 'https://download.pytorch.org/whl/cpu' }
 
+# A working Python 3.14 that Windows already knows about. Never run Python's own installer over one: it is
+# the same install to Windows, so it MOVES or removes the existing copy (this broke a real PC during testing).
+function Find-Python314 {
+  foreach ($k in 'HKCU:\Software\Python\PythonCore\3.14\InstallPath', 'HKLM:\Software\Python\PythonCore\3.14\InstallPath',
+                 'HKLM:\Software\WOW6432Node\Python\PythonCore\3.14\InstallPath') {
+    $v = Get-ItemProperty $k -ErrorAction SilentlyContinue
+    if ($v -and $v.ExecutablePath -and (Test-Path $v.ExecutablePath)) {
+      try { if ((& $v.ExecutablePath --version) -match '^Python 3\.14\.') { return $v.ExecutablePath } } catch { }
+    }
+  }
+  return $null
+}
+function Python314Registered {   # registered, but its files are gone: a broken install that Python's installer would "repair" over
+  foreach ($k in 'HKCU:\Software\Python\PythonCore\3.14\InstallPath', 'HKLM:\Software\Python\PythonCore\3.14\InstallPath',
+                 'HKLM:\Software\WOW6432Node\Python\PythonCore\3.14\InstallPath') { if (Test-Path $k) { return $true } }
+  return $false
+}
+
 # ---- 1. Python ----
-Step "Python $PyVer (kept inside the RockWizard folder)"
+Step "Python 3.14"
+$found = Find-Python314
+if ($found) { $Py = $found; Write-Host "  Using the Python 3.14 already on this PC: $found" }
 if (Have 'python.ok') { Write-Host "  already done" }
+elseif (-not $found -and (Python314Registered)) {
+  throw "Windows lists a Python 3.14 that is missing or broken. Repair or uninstall it in Settings > Apps, then run this again. (Installing over it could remove it.)"
+}
 else {
+  if ($found) { Write-Host "  no download needed" }
+  else {
   Run "download $PyUrl (about 28 MB)" {
     $exe = Join-Path $env:TEMP "python-$PyVer-amd64.exe"
     Invoke-WebRequest -Uri $PyUrl -OutFile $exe -UseBasicParsing
@@ -91,9 +120,11 @@ else {
     $global:LASTEXITCODE = $p.ExitCode
   }
   if (-not $DryRun -and -not (Test-Path $Py)) { throw "Python didn't install to $Dir\python." }
+  }
   Run "make the app's environment ($Dir\.venv)" { & $Py -m venv (Join-Path $Dir '.venv') }
   Done 'python.ok'
 }
+if (-not (Test-Path $Py) -and (Test-Path $VenvPy)) { $Py = $VenvPy }   # a re-run: the second environment is made from the first's Python
 
 # ---- 2. PyTorch ----
 Step ("PyTorch, " + $(if ($useGpu) { "with NVIDIA CUDA (about 2.7 GB)" } else { "processor-only build (about 0.3 GB)" }))
@@ -149,4 +180,4 @@ try { Run "tools\first_run.py --game $Game" { & $VenvPy tools\first_run.py --gam
 
 Write-Host ""
 Write-Host "RockWizard is installed." -ForegroundColor Green
-if ($DryRun) { Write-Host "(That was a dry run: nothing was changed.)" }
+if ($DryRun) { Write-Host "(That was a dry run: nothing was changed.)" } else { try { Stop-Transcript | Out-Null } catch { } }

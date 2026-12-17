@@ -26,7 +26,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-DiskSpaceMBytes=12000
+ExtraDiskSpaceRequired=12000000000
 UsePreviousAppDir=yes
 
 [Files]
