@@ -346,12 +346,19 @@ def rater(request: Request) -> str:
     """Who is rating a chart: the device's name (the PC is the owner)."""
     d = device_of(request)
     if d is None:
-        return (cfg.get("owner_names") or ["owner"])[0]
+        return owner_name()
     return d.get("name") or "a friend"
 
 
+def owner_names() -> list:
+    """The names this PC's owner goes by. A new install has none stored until the welcome asks, so
+    until then it's the charter name, or the Windows user's name."""
+    got = cfg.get("owner_names")
+    return got if got else [cfg.get("charter") or os.environ.get("USERNAME", "").title() or "Me"]
+
+
 def owner_name() -> str:
-    return (cfg.get("owner_names") or ["Jacob"])[0]
+    return owner_names()[0]
 
 
 def who(request: Request) -> str:
@@ -518,7 +525,7 @@ async def set_me(request: Request):
     with _devices_lock:
         d["name"] = name
         # the owner's own name gives full rights on any device (it's among friends)
-        if name.lower() in {n.lower() for n in cfg.setdefault("owner_names", ["Jacob"])}:
+        if name.lower() in {n.lower() for n in owner_names()}:
             d["owner"] = True
         # someone who is already here on this kind of device: the same profile, not a second one
         mine = next((k for k, v in devices().items() if v is d), "")
@@ -1849,7 +1856,7 @@ def added_counts() -> dict:
 def names():
     """The friends already here, for the welcome box: tap your name in place of typing it again.
     The owner's names are left out: a tap on one would hand over the owner's rights."""
-    seen, owners = {}, {social.key_of(n) for n in cfg.get("owner_names") or ["Jacob"]}
+    seen, owners = {}, {social.key_of(n) for n in owner_names()}
     owners |= {social.key_of(d.get("name", "")) for d in devices().values() if d.get("owner")}
     for d in sorted(devices().values(), key=lambda d: -d.get("last", 0)):
         if d.get("name") and social.key_of(d["name"]) not in owners:
@@ -2710,7 +2717,26 @@ def relay_info(request: Request):
     require_owner(request)
     handle = identity.get()["handle"]
     return {"on": bool(cfg.get("relay_on")), "hub_on": bool(cfg.get("hub_on")), "handle": handle, **relay.status(),
-            "address": f"https://{handle}.{hub.relay_domain(cfg)}" if handle else ""}
+            "address": f"https://{handle}.{hub.relay_domain(cfg)}" if handle else "",
+            # the first-run welcome (name, @handle, reach it from anywhere): shown on this PC until done or skipped
+            "welcome": not cfg.get("welcome_done") and (not cfg.get("owner_names") or not handle),
+            "ask_name": not cfg.get("owner_names"), "suggest_name": owner_name()}
+
+
+@app.post("/api/welcome")
+async def welcome_set(request: Request):
+    """The first-run welcome: {name} sets who this PC's owner is (only while that's unset); {done: true} stops asking."""
+    if not is_local(request):
+        raise HTTPException(403, "Do this on the PC itself")
+    b = await request.json()
+    name = " ".join(str(b.get("name") or "").split())[:40]
+    if name and not cfg.get("owner_names"):
+        cfg["owner_names"] = [name]
+        cfg["charter"] = cfg.get("charter") or name
+    if b.get("done"):
+        cfg["welcome_done"] = True
+    save_config(cfg)
+    return relay_info(request)
 
 
 @app.post("/api/relay")

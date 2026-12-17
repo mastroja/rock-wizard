@@ -4343,12 +4343,68 @@ async function askName(again = false) {
   });
 }
 
+// First run on this PC: who you are, an @handle, and reaching your RockWizard from anywhere (chc/hub.py, chc/relay.py).
+// Shown once; "Skip for now" is always there, and everything in it is in Me > Account later.
+function welcomeSetup(info) {
+  return new Promise((done) => {
+    const slug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9_]+/g, "").slice(0, 30);
+    const scrim = document.createElement("div"); scrim.className = "scrim";
+    const m = document.createElement("div"); m.className = "modal card";
+    m.innerHTML = `<h2 style="margin-top:0">Welcome to RockWizard!</h2>
+      <p class="muted" style="margin-top:0">A minute to set up who you are. You can change all of it later in Me &rarr; Account.</p>
+      ${info.ask_name ? `<label class="field">Your name</label><input id="wname" type="text" maxlength="40" placeholder="Your name" value="${esc(info.suggest_name === "Me" ? "" : info.suggest_name)}" style="width:100%">` : ""}
+      <label class="field" style="margin-top:12px">Your @handle</label>
+      <input id="whandle" type="text" maxlength="31" placeholder="@yourname" style="width:100%">
+      <div class="faint" style="margin-top:4px">How friends find you. 3 to 30 letters, numbers or _. It also becomes your web address: <b id="waddr">yourname.rockwizard.org</b></div>
+      <label class="item check" style="border:0;padding:12px 0 4px"><input type="checkbox" id="wrelay" checked>
+        <div class="grow">Let me reach my RockWizard from anywhere<div class="faint">Your phone, and friends you invite, can open it at that address whenever this PC is on. Nothing is kept online.</div></div></label>
+      <p class="faint" style="margin:8px 0 0">This sends your name, look and games to the RockWizard hub. People only see it if you invite them or accept their invite. Never audio, folders or settings.</p>
+      <div id="werr" class="chip red" style="margin-top:10px" hidden></div>
+      <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px"><button class="btn" id="wskip">Skip for now</button><button class="btn primary" id="wok">Set me up</button></div>`;
+    document.body.append(scrim, m);
+    const nameEl = $("#wname", m), handleEl = $("#whandle", m), addr = $("#waddr", m), err = $("#werr", m);
+    let touched = false;
+    const sync = () => { addr.textContent = (slug(handleEl.value) || "yourname") + ".rockwizard.org"; };
+    if (nameEl) nameEl.oninput = () => { if (!touched) { const s = slug(nameEl.value); handleEl.value = s ? "@" + s : ""; sync(); } };
+    handleEl.oninput = () => { touched = true; sync(); };
+    if (nameEl && nameEl.value) nameEl.oninput(); else { handleEl.value = "@" + slug(info.suggest_name === "Me" ? "" : info.suggest_name); if (handleEl.value === "@") handleEl.value = ""; sync(); }
+    (nameEl || handleEl).focus();
+    const close = () => { scrim.remove(); m.remove(); done(); };
+    const finish = async () => {
+      S.me = await api("/api/me"); applyMyTheme(); initPlaces(); close();   // the start code below draws the app once this closes
+    };
+    $("#wskip", m).onclick = async () => {
+      try { if (nameEl && nameEl.value.trim()) await post("/api/welcome", { name: nameEl.value }); await post("/api/welcome", { done: true }); } catch (e) { /* asked again next time */ }
+      await finish();
+    };
+    const go = $("#wok", m);
+    go.onclick = async () => {
+      err.hidden = true;
+      const h = slug(handleEl.value);
+      if (nameEl && !nameEl.value.trim()) { err.textContent = "Please type your name"; err.hidden = false; return; }
+      if (h.length < 3) { err.textContent = "Pick an @handle of 3 or more letters, numbers or _"; err.hidden = false; return; }
+      go.disabled = true; go.textContent = "Setting up…";
+      try {
+        if (nameEl) await post("/api/welcome", { name: nameEl.value });
+        await post("/api/hub", { on: true });
+        await post("/api/hub/handle", { handle: h });
+        if ($("#wrelay", m).checked) await post("/api/relay", { on: true });
+        await post("/api/welcome", { done: true });
+        toast($("#wrelay", m).checked ? `You're @${h}: your RockWizard is at ${h}.rockwizard.org` : `You're @${h}`);
+        await finish();
+      } catch (e) { err.textContent = e.message; err.hidden = false; go.disabled = false; go.textContent = "Set me up"; }
+    };
+    m.onkeydown = (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type === "text") go.onclick(); };
+  });
+}
+
 // ---------- start ----------
 (async () => {
   try { S.settings = await api("/api/settings"); S.me = await api("/api/me"); } catch (e) { $("#main").innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
   if (!S.me.owner && !S.me.name) await askName();
   applyMyTheme();
   initPlaces();
+  if (S.me.local) { try { const r = await api("/api/relay"); if (r.welcome) await welcomeSetup(r); } catch (e) { /* not now */ } }
   loadPeople().then(() => { if (["queue", "staging", "live"].includes(view())) render(); });  // names get their colours
   loadHearts();
   renderNav(); render(); refresh();

@@ -1056,3 +1056,5 @@ button.plrow:hover { background: rgba(var(--card-a-rgb), .9); }
   border: 1px solid var(--accent); background: linear-gradient(90deg, rgba(var(--accent-rgb), .22), rgba(var(--accent-rgb), .06)); }
 .visitbar b { font-family: var(--display); }
 .visitbar span { color: var(--muted); font-size: 13.5px; }
+/* the first-run welcome's error line stays out of sight until there is one */
+#werr[hidden] { display: none; }
