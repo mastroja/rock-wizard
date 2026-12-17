@@ -415,11 +415,11 @@ async def access(request: Request, call_next):
     key = request.query_params.get("key") or request.cookies.get("rw_key")
     if not local and key != cfg["pair_key"]:
         if request.url.path.startswith("/api/"):
-            return JSONResponse({"error": "This device isn't paired. Scan the invite code from RockWizard's Backstage."},
+            return JSONResponse({"error": "This device isn't paired. Scan the invite code from RockWizard's Friends tab (Invite someone)."},
                                 status_code=401)
         return HTMLResponse("<div style='font-family:system-ui;padding:24px;max-width:560px'>"
                             "<h2>RockWizard: this device isn't paired yet</h2>"
-                            "<p>Ask the host to show the invite code (Backstage &rarr; Invite) and scan it with your camera.</p>"
+                            "<p>Ask the host to show the invite code (Friends &rarr; People &rarr; Invite someone) and scan it with your camera.</p>"
                             "<p style='color:#666'>On the PC that runs RockWizard, open "
                             "<a href='http://localhost:8765'>localhost:8765</a> instead.</p></div>",
                             status_code=401)
@@ -2738,7 +2738,7 @@ def hub_invite_cancel(code: str, request: Request):
 async def hub_join(request: Request):
     """Someone's invite code: {code} says whose RockWizard it is; {code, accept: true, as: name}
     links the two apps both ways. Their card goes to `as` here ("" = the person with their name, or
-    someone new); if that's unclear they wait in Backstage for "Who is this?" (needs_who)."""
+    someone new); if that's unclear they wait in Friends for "Who is this?" (needs_who)."""
     require_owner(request)
     b = await request.json()
     turned_on = _hub_ensure_on()

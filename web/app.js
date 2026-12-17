@@ -326,10 +326,11 @@ const ICON = {
   live: P('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
   play: P('<path d="m7 4 13 8-13 8z"/>'),
   folder: P('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  me: P('<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c0-4 3.4-6.5 7.5-6.5s7.5 2.5 7.5 6.5"/>'),
   party: P('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8.2 5 2 5 4.9"/>'),
   rocket: P('<path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2"/><path d="M14 4c3-1 6-1 6-1s0 3-1 6l-6 6-5-5z"/><path d="M9 10 5 9l-2 2 4 1M14 15l1 4 2-2-1-4"/>'),
 };
-const VIEWS = [["create", "Create"], ["queue", "Queue"], ["songs", "Songs"], ["party", "Backstage"], ["settings", "Settings"]];
+const VIEWS = [["create", "Create"], ["queue", "Queue"], ["songs", "Songs"], ["party", "Friends"], ["me", "Me"], ["settings", "Settings"]];
 // Songs is one menu item with three tabs: Staging, Quickplay and Library (Tidy, the owner's only)
 const SONG_TABS = [["staging", "Staging"], ["live", "Quickplay"], ["library", "Tidy"]];
 let songsView = "live";
@@ -341,12 +342,17 @@ const owner = () => S.me.owner;
 const byChip = (s) => s.added_by ? `<span class="chip by link"${tint(s.added_by)} data-user="${esc(s.added_by)}">from ${esc(s.added_by)}</span>` : "";
 const view = () => (location.hash.slice(1).split("?")[0] || "create");
 const hashArg = (k) => new URLSearchParams(location.hash.split("?")[1] || "").get(k) || "";
-const navView = () => (["profile", "band", "gig"].includes(view()) ? "party"  // a profile or band lives under Backstage
+// your own profile is "Me"; everyone else's, and bands and gigs, live under Friends
+const myName = () => S.me.who || S.me.name || "";
+const meHash = () => "profile?name=" + encodeURIComponent(myName());
+const isMe = () => view() === "profile" && !!myName() && pkey(hashArg("name")) === pkey(myName());
+const navView = () => (isMe() ? "me" : ["profile", "band", "gig"].includes(view()) ? "party"
   : SONG_TABS.some(([id]) => id === view()) ? "songs" : view());
 
 function navHTML(cls) {
   const active = S.jobs.filter((j) => j.status === "queued" || j.status === "running").length;
-  return VIEWS.map(([id, label]) =>
+  // phones keep Settings out of the tab bar (it's the gear at the top), so five tabs fit
+  return VIEWS.filter(([id]) => cls === "nav" || id !== "settings").map(([id, label]) =>
     `<button class="${cls}${navView() === id ? " on" : ""}" data-go="${id}">${ICON[id]}<span>${label}</span>` +
     (id === "queue" && active ? `<span class="count">${active}</span>` : "") +
     `</button>`).join("");
@@ -362,10 +368,12 @@ function setHTML(sel, html) {
 function renderNav() {
   setHTML("#nav", navHTML("nav"));
   setHTML("#tabbar", navHTML(""));
+  setHTML("#mgear", ICON.settings);
+  $("#mgear").classList.toggle("on", view() === "settings");
 }
 document.addEventListener("click", (e) => {
   const go = e.target.closest("[data-go]");
-  if (go) { location.hash = go.dataset.go === "songs" ? songsView : go.dataset.go; }
+  if (go) { location.hash = go.dataset.go === "songs" ? songsView : go.dataset.go === "me" && myName() ? meHash() : go.dataset.go; }
 });
 // a tap on a name or an avatar opens that person's profile (before the card it sits on opens anything)
 document.addEventListener("click", (e) => {
@@ -417,7 +425,7 @@ async function refresh() {
 let lastPage = "";
 function page(title, sub, body, actions = "") {
   // the entrance animation plays when the screen changes, not each time the same one is redrawn.
-  // Songs' three screens share one header, "Songs", with their tabs under it (like Backstage and Settings)
+  // Songs' three screens share one header, "Songs", with their tabs under it (like Friends and Settings)
   const songTab = SONG_TABS.some(([id]) => id === view()) && view();
   if (songTab) { songsView = songTab; title = "Songs"; }
   const tabs = songTab ? `<div class="tabs" style="margin-bottom:14px">${SONG_TABS.filter(([id]) => owner() || id !== "library").map(([id, l]) =>
@@ -427,7 +435,7 @@ function page(title, sub, body, actions = "") {
   delete $("#main").dataset.stabon;  // Settings sets it again (showSettingsTab)
   $("#main").innerHTML = `<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${tabs}${body}`;
 }
-const render = () => ((!owner() && view() === "library" ? renderCreate : { create: renderCreate, queue: renderQueue, songs: renderLive, staging: renderStaging, live: renderLive, party: renderParty, library: renderLibrary, settings: renderSettings, profile: renderProfile, band: renderBand, gig: renderGig }[view()]) || renderCreate)();
+const render = () => ((!owner() && view() === "library" ? renderCreate : { create: renderCreate, queue: renderQueue, songs: renderLive, staging: renderStaging, live: renderLive, party: renderParty, me: renderMe, library: renderLibrary, settings: renderSettings, profile: renderProfile, band: renderBand, gig: renderGig }[view()]) || renderCreate)();
 
 // ---------- create ----------
 function namesFromFile(stem) {  // quick guess; the PC looks names up properly while converting
@@ -1636,7 +1644,7 @@ function wireAlerts() {
 function showMyProfile(p) {
   const box = $("#myprof"); if (!box) return;
   const made = new Date(p.created * 1000).toLocaleDateString();
-  box.innerHTML = `<h2>Your profile</h2>
+  box.innerHTML = `<h2>Card, hub and backup</h2>
     <div class="item" style="border:0;padding:0"><div class="grow"><b>${esc(p.name)}</b>
       <div class="faint">Profile ${esc(p.id.slice(0, 8))} · made ${esc(made)}${p.games.length ? ` · plays ${esc(p.games.join(" and "))}` : ""}</div></div>
       <span class="chip">${p.handle ? "@" + esc(p.handle) : "No @handle yet"}</span></div>
@@ -1698,7 +1706,7 @@ function showMyCard(c) {
 function showMyHub(h) {
   const box = $("#myhub"); if (!box) return;
   if (!h.on) {
-    box.innerHTML = `<p class="muted" style="margin-top:0">Link with friends who have a RockWizard of their own: you each see the other's card and songs. Inviting someone (Backstage &rarr; People) turns this on by itself. Only your card goes online: never audio, folders or settings.</p>
+    box.innerHTML = `<p class="muted" style="margin-top:0">Link with friends who have a RockWizard of their own: you each see the other's card and songs. Inviting someone (Friends &rarr; People) turns this on by itself. Only your card goes online: never audio, folders or settings.</p>
       ${h.error ? `<p class="chip red">${esc(h.error)}</p>` : ""}
       <button class="btn" id="hubon">Use the hub</button>`;
     $("#hubon", box).onclick = async () => {
@@ -1798,7 +1806,7 @@ function joinSomeone(code = "") {
       const r = await post("/api/hub/join", { code: ready, accept: true, as: sel ? sel.value : "" });
       close();
       await loadPeople();
-      toast(r.needs_who ? `Linked. Pick who ${r.host.name} is in Backstage > People` : `You're linked with ${r.name}`);
+      toast(r.needs_who ? `Linked. Pick who ${r.host.name} is in Friends > People` : `You're linked with ${r.name}`);
       if (view() === "party") render();
     } catch (e) { toast(e.message); }
     finally { busy = false; go.disabled = false; }
@@ -1855,8 +1863,12 @@ function askWhoIs(cardName, people) {
 }
 
 // Settings in four tabs; each card says which with data-stab, and the others are hidden
-const SETTINGS_TABS = [["you", "You"], ["games", "Games"], ["pc", "Devices"], ["setup", "Setup"], ["advanced", "Advanced"]];
-let settingsTab = "";  // first visit: Setup until the game and folders are set, then You
+const SETTINGS_TABS = [["games", "Games"], ["pc", "Devices"], ["advanced", "Advanced"], ["setup", "Setup"]];
+let settingsTab = "";  // first visit: Setup until the game and folders are set, then Games
+const lsGet = (k) => { try { return localStorage.getItem(k) === "1"; } catch (e) { return false; } };
+// the checklist is done when the game, the folders and "added to the game" are; then its tab goes away (Advanced brings it back)
+const setupDone = (st) => !!((st.yarg_exe || st.clonehero_exe) && st.songs_dir && st.live_dir && lsGet("rw-setup-added"));
+const setupShown = (st) => !setupDone(st) || lsGet("rw-setup-show");
 const showSettingsTab = () => { $("#main").dataset.stabon = settingsTab; };
 
 // Setup: what to install and set, in order, with what's done already
@@ -1864,7 +1876,7 @@ const ext = (href, label) => `<a href="${href}" target="_blank" rel="noopener">$
 const SETUP_CHECK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>`;
 function setupHTML(st) {
   const game = !!(st.yarg_exe || st.clonehero_exe), folders = !!(st.songs_dir && st.live_dir);
-  const added = (() => { try { return localStorage.getItem("rw-setup-added") === "1"; } catch (e) { return false; } })();
+  const added = lsGet("rw-setup-added");
   const sy = (S.status || {}).sync, synced = !!(sy && sy.state !== "not shared");
   const steps = [game, game, folders, added], done = steps.filter(Boolean).length;
   const step = (n, ok, title, line, action = "", how = "") => `<div class="sstep${ok ? " done" : ""}">
@@ -1896,16 +1908,14 @@ function setupHTML(st) {
     <h3 class="setup-h">Extras</h3>
     ${extra(false, "Phones", "Add songs, vote and keep score from the couch.", go("pc", "Set up"))}
     ${extra(synced, "Steam Deck", `Share the Live folder with ${ext("https://syncthing.net", "Syncthing")}; new songs land on the Deck.`, go("games", "Set up"))}
-    ${extra(false, "Friends' RockWizards", "Turn on the hub, claim an @handle, then invite them.", `<span id="setuphub">${go("you", "Set up")}</span>`)}
+    ${extra(false, "Friends' RockWizards", "Turn on the hub, claim an @handle, then invite them.", `<span id="setuphub"><button class="btn small" data-setupme="account">Set up</button></span>`)}
     <details class="show-how" style="margin-top:16px"><summary>Setting up RockWizard on another PC?</summary>
       <div class="muted">It needs Windows and an NVIDIA graphics card. Download it from ${ext("https://github.com/mastroja/rock-wizard", "GitHub")}, run <b>setup.bat</b> once, then <b>run_app.bat</b>. The trained models aren't on GitHub yet: copy the <b>models</b> folder from this PC. A one-click installer is coming.</div></details>`;
 }
 
 async function renderSettings() {
   if (!owner()) {
-    page("Settings", "", `${alertsCard()}<div class="card"><h2>You</h2><p>You're using RockWizard as <b>${esc(S.me.name)}</b>.
-      Songs you add are marked as suggested by you.</p><button class="btn" id="rename">Change name</button></div>`);
-    $("#rename").onclick = async () => { await askName(true); renderNav(); render(); };
+    page("Settings", "", `${alertsCard()}<div class="card"><h2>Your name and look</h2><p class="muted" style="margin-top:0">Your name, avatar, colour and theme are on your <a href="#${meHash()}">Me</a> page.</p></div>`);
     wireAlerts();
     return;
   }
@@ -1913,12 +1923,13 @@ async function renderSettings() {
   const field = (id, label, hint, kind = "folder") => `<div style="margin-top:14px"><label class="field">${label}</label>
     <div class="row"><input id="${id}" value="${esc(st[id] || "")}" class="grow">${desk() && kind ? `<button class="btn" data-pick="${id}" data-kind="${kind}">Browse</button>` : ""}</div>
     ${hint ? `<div class="faint" style="margin-top:4px">${hint}</div>` : ""}</div>`;
-  if (!settingsTab) settingsTab = (st.yarg_exe || st.clonehero_exe) && st.songs_dir && st.live_dir ? "you" : "setup";
-  page("Settings", "", `<div class="tabs" style="margin-bottom:14px">${SETTINGS_TABS.map(([k, l]) =>
+  const tabs = SETTINGS_TABS.filter(([k]) => k !== "setup" || setupShown(st));
+  if (!settingsTab) settingsTab = setupDone(st) ? "games" : "setup";
+  if (!tabs.some(([k]) => k === settingsTab)) settingsTab = "games";
+  page("Settings", "", `<div class="tabs" style="margin-bottom:14px">${tabs.map(([k, l]) =>
       `<button class="${settingsTab === k ? "on" : ""}" data-stabgo="${k}">${l}</button>`).join("")}</div>
     <div data-stab="pc">${alertsCard()}</div>
     <div class="card" id="setupcard" data-stab="setup">${setupHTML(st)}</div>
-    <div class="card" id="myprof" data-stab="you"><h2>Your profile</h2><div class="empty"><span class="spinner"></span></div></div>
     <div class="card" data-stab="games"><h2>Folders and programs</h2>
       ${field("songs_dir", "Staging folder", "New charts are saved here for review first.")}
       ${field("live_dir", "Live folder", "Where published songs go (your Quickplay folder, which Syncthing sends to the Deck).")}
@@ -1941,6 +1952,8 @@ async function renderSettings() {
       <div class="row wrap" style="gap:8px;margin-top:12px"><button class="btn" id="gssave">Save folder</button><button class="btn" id="gsimport">Import now</button></div></div>
     <div class="card" data-stab="advanced"><h2>YouTube downloader</h2><p class="muted" style="margin-top:0">YouTube changes often and older downloader versions stop working. If searching or downloading fails, update it.</p>
       <button class="btn" id="dl">Update downloader</button> <span id="dlmsg" class="faint"></span></div>
+    <div class="card" data-stab="advanced"><h2>Getting started</h2><p class="muted" style="margin-top:0">The one-time checklist for the game, your folders and friends.</p>
+      <button class="btn" id="showsetup">Show the setup checklist</button></div>
     <div class="card" data-stab="advanced"><h2>Error function</h2>
       <label class="item check" style="border:0;padding:0"><input type="checkbox" id="erroff" ${st.error_off ? "checked" : ""}>
         <div class="grow">Turn off error function<div class="faint">Skips the extra error checks when a song is added.</div></div></label></div>`);
@@ -1951,7 +1964,8 @@ async function renderSettings() {
   const sc = $("#setupcopy"); if (sc) sc.onclick = async () => { try { await navigator.clipboard.writeText(st.live_dir); toast("Copied"); } catch (e) { toast("Couldn't copy"); } };
   const sa = $("#setupadded"); if (sa) sa.onchange = () => { try { localStorage.setItem("rw-setup-added", sa.checked ? "1" : ""); } catch (e) { /* private mode */ } renderSettings(); };
   showSettingsTab();
-  api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Your profile</h2><p class="chip red">${esc(e.message)}</p>`; });
+  const ss = $("#showsetup"); if (ss) ss.onclick = () => { try { localStorage.setItem("rw-setup-show", "1"); } catch (e) { /* private mode */ } settingsTab = "setup"; renderSettings(); };
+  $$("[data-setupme]").forEach((b) => b.onclick = () => { meTabNext = b.dataset.setupme; location.hash = meHash(); });
   $("#erroff").onchange = async (e) => {
     try { S.settings = await post("/api/settings", { error_off: e.target.checked }); toast("Saved"); }
     catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
@@ -2051,9 +2065,9 @@ async function renderSettings() {
   }
   const p = await api("/api/pairing"), unnamed = devs.filter((d) => !d.name);
   $("#phone").innerHTML = `<h2>Phones</h2>
-    <p style="margin-top:0">To bring a phone in, open <a href="#party" id="toinvite">Backstage &rarr; Invite</a> and scan the code. ${p.public ? `RockWizard is online at <b>${esc(p.public.replace(/^https?:\/\//, ""))}</b>, so the code works anywhere.` : "At home this works over Wi-Fi; away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both."}</p>
+    <p style="margin-top:0">To bring a phone in, scan a code with its camera. <button class="btn small primary" id="phoneinvite" style="margin-left:4px">Show the pairing code</button><br><span class="faint">The same code is under Friends &rarr; People &rarr; Invite someone.</span> ${p.public ? `RockWizard is online at <b>${esc(p.public.replace(/^https?:\/\//, ""))}</b>, so the code works anywhere.` : "At home this works over Wi-Fi; away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both."}</p>
     ${p.urls.length ? "" : `<p class="faint">No network address found for this PC right now.</p>`}
-    <p class="faint">${plural(devs.length, "phone")} paired. Each one is on its person's page in Backstage &rarr; People, with Forget there.</p>
+    <p class="faint">${plural(devs.length, "phone")} paired. Each one is on its person's page in Friends &rarr; People, with Forget there.</p>
     ${unnamed.length ? `<label class="field">Not named yet</label>${unnamed.map((d) => `<div class="item"><div class="grow"><b>${esc(d.kind)}</b><div class="faint">last seen ${since(d.last)}</div></div>
       <button class="btn small" data-forget="${d.id}">Forget</button></div>`).join("")}` : ""}
     ${local ? `<button class="btn small" id="newkey">New pairing key (unpairs every phone)</button>` : ""}`;
@@ -2062,7 +2076,7 @@ async function renderSettings() {
     if (!confirm("Forget this phone? It stays connected, but asks for a name again next time.")) return;
     await api(`/api/devices/${b.dataset.forget}`, { method: "DELETE" }); renderSettings();
   });
-  $("#toinvite").onclick = () => { partyTab = "invite"; };
+  $("#phoneinvite").onclick = () => phoneInvite();
   if (local) $("#newkey").onclick = async () => { if (confirm("Make a new key? Phones paired before will need to scan again.")) { await post("/api/pairing/reset"); renderSettings(); } };
 }
 
@@ -2150,20 +2164,21 @@ let partyTab = "people";
 
 async function renderParty(keep = false) {
   if (!keep || !$("#pbody")) {
-    page("Backstage", "Who's who, bands, gigs, tonight's setlist and invites.",
-      `<div class="tabs" style="margin-bottom:14px">${[["people", "People"], ["bands", "Bands"], ["gigs", "Gigs"], ["setlist", "Setlist"], ["invite", "Invite"]].map(([k, l]) =>
+    if (partyTab === "invite") partyTab = "people";  // the Invite tab is now a button on People
+    page("Friends", "Who's who, bands, gigs and tonight's setlist.",
+      `<div class="tabs" style="margin-bottom:14px">${[["people", "People"], ["bands", "Bands"], ["gigs", "Gigs"], ["setlist", "Setlist"]].map(([k, l]) =>
         `<button class="${partyTab === k ? "on" : ""}" data-ptab="${k}">${l}</button>`).join("")}</div>
       <div id="pbody"><div class="empty"><span class="spinner"></span></div></div>`);
     $$("[data-ptab]").forEach((b) => b.onclick = () => { partyTab = b.dataset.ptab; renderParty(); });
   }
   const tab = partyTab;
   let html;
-  try { html = await { setlist: setlistHTML, bands: bandsHTML, gigs: gigsHTML, people: peopleHTML, invite: inviteHTML }[tab](); }
+  try { html = await { setlist: setlistHTML, bands: bandsHTML, gigs: gigsHTML, people: peopleHTML }[tab](); }
   catch (e) { html = `<p class="chip red">${esc(e.message)}</p>`; }
   const body = $("#pbody");
   if (!body || view() !== "party" || tab !== partyTab) return;
   body.innerHTML = html;
-  ({ setlist: wireSetlist, bands: wireBands, gigs: wireGigs, people: wirePeople, invite: wireInvite })[tab](body);
+  ({ setlist: wireSetlist, bands: wireBands, gigs: wireGigs, people: wirePeople })[tab](body);
 }
 
 async function setlistHTML() {
@@ -2202,7 +2217,7 @@ async function peopleHTML() {
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const h = owner() ? await api("/api/hub").catch(() => null) : null;
   return `${owner() ? `<div class="row spread wrap" style="gap:10px;margin-bottom:12px"><span class="faint">Tap someone for their page, phones and card.</span>
-      <div class="row wrap" style="gap:8px">${h ? `<button class="btn small" id="hubinvite">Invite someone</button><button class="btn small" id="hubjoin">Join someone's</button>` : ""}
+      <div class="row wrap" style="gap:8px"><button class="btn small primary" id="inviteany">Invite someone</button>${h ? `<button class="btn small" id="hubjoin">Join someone's</button>` : ""}
       <label class="btn small" title="Someone with a RockWizard of their own sent you their card file">Add a card file<input type="file" id="cardadd" accept=".json,application/json" hidden></label></div></div>
       ${h && h.pending.length ? `<div class="card">${h.pending.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""} linked up with you
         <div class="faint">Who are they here?</div></div><button class="btn small primary" data-pend="${esc(x.id)}" data-pendname="${esc(x.name)}">Choose</button></div>`).join("")}</div>` : ""}` : ""}
@@ -2221,7 +2236,7 @@ async function peopleHTML() {
 function wirePeople(body) {  // the person cards are links (data-user)
   const inp = $("#cardadd", body);
   if (inp) inp.onchange = async () => { const f = inp.files[0]; inp.value = ""; if (f && await addGuestFromFile(f)) renderParty(true); };
-  const iv = $("#hubinvite", body); if (iv) iv.onclick = () => showInvite("");
+  const iv = $("#inviteany", body); if (iv) iv.onclick = () => inviteChooser();
   const jn = $("#hubjoin", body); if (jn) jn.onclick = () => joinSomeone();
   $$("[data-pend]", body).forEach((b) => b.onclick = async () => { if (await placePending({ id: b.dataset.pend, name: b.dataset.pendname })) renderParty(true); });
 }
@@ -2704,13 +2719,23 @@ function homeHTML(name, h) {
   </div>`;
 }
 
+// "Me" is your own profile: Profile, Customize (look and theme) and Account (card, hub, backup, phones)
+let meTab = "profile", meTabNext = "";
+function renderMe() { if (!myName()) return renderCreate(); location.replace("#" + meHash()); }
+const meTabsHTML = () => `<div class="tabs metabs" style="margin:2px 0 14px">${[["profile", "Profile"], ["look", "Customize"], ["account", "Account"]].map(([k, l]) =>
+  `<button data-mtab="${k}">${l}</button>`).join("")}</div>`;
+function showMeTab() {
+  $$("[data-mt]").forEach((el) => { el.style.display = el.dataset.mt === meTab ? "" : "none"; });
+  $$(".metabs [data-mtab]").forEach((b) => b.classList.toggle("on", b.dataset.mtab === meTab));
+}
+
 async function renderProfile() {
   const name = hashArg("name");
   if (pkey(name) !== pkey(prof.name)) prof = { name, shown: 60, q: "", where: "all", sinst: "all", ssort: "best", sshown: 15 };
-  if (lastPage !== name) page(esc(name), "", `<div class="empty"><span class="spinner"></span></div>`);
+  if (lastPage !== name) { meTab = meTabNext || "profile"; meTabNext = ""; page(esc(name), "", `<div class="empty"><span class="spinner"></span></div>`); }
   let p;
   try { [p] = await Promise.all([api("/api/profile?" + qs({ name })), S.peopleList.length ? null : loadPeople()]); }
-  catch (e) { page(esc(name), "", `<div class="card empty">${esc(e.message)}</div>`, `<button class="btn small" data-go="party">&larr; Backstage</button>`); return; }
+  catch (e) { page(esc(name), "", `<div class="card empty">${esc(e.message)}</div>`, `<button class="btn small" data-go="party">&larr; Friends</button>`); return; }
   if (view() !== "profile" || hashArg("name") !== name) return;
   const n = (w) => p.songs.filter((s) => s.where === w).length;
   page(esc(p.name), p.me ? "Your profile" : `${esc(p.name)}'s profile`, `
@@ -2721,14 +2746,13 @@ async function renderProfile() {
         ${crownsHTML(p.crowns)}
         <div class="faint">${p.online ? "Here now" : p.last ? `Last here ${since(p.last)}` : p.home ? "Hasn't been on your RockWizard yet" : "Not seen yet"}</div>
         <div class="stats"><span><b>${p.songs.length}</b> songs added</span>${p.scores.length ? `<span><b>${p.scores.length}</b> ${p.scores.length === 1 ? "score" : "scores"}</span>` : ""}<span><b>${p.hearts}</b> favourites</span><span><b>${p.bands.length}</b> ${p.bands.length === 1 ? "band" : "bands"}</span></div>
-        ${p.me ? `<div class="row wrap" style="gap:12px;margin-top:12px;align-items:center"><button class="btn small" id="profav">${p.avatar || p.photo ? "Edit avatar" : "Make an avatar"}</button>
-          <div class="swatches" title="Your colour: on your name and on songs you add">${(S.me.colors || []).map((c) => `<button class="swatch${c === S.me.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Use this colour"></button>`).join("")}</div></div>` : ""}
+        ${p.me ? `<div class="row wrap" style="gap:12px;margin-top:12px;align-items:center"><button class="btn small" data-mtab="look">Customize</button></div>` : ""}
       </div></div>
-    ${p.me ? homeBaseHTML(p) : ""}
+    ${p.me ? `${meTabsHTML()}<div data-mt="look">${lookHTML(p)}</div><div data-mt="account">${accountHTML()}</div><div data-mt="profile">` : ""}
     ${p.home ? homeHTML(p.name, p.home) : ""}
     <div class="card"><h2>Bands</h2>${p.bands.length ? `<div class="row wrap" style="gap:10px">${p.bands.map((b) =>
       `<button class="bandchip" data-band="${esc(b.id)}"><span class="bandlogo tiny">${bandArt(b)}</span><b>${esc(b.name)}</b><span class="avstack">${b.members.slice(0, 5).map((m) => avatar(m, "", "", false)).join("")}</span></button>`).join("")}</div>`
-      : `<div class="faint">${p.me ? "Not in a band yet." : `${esc(p.name)} isn't in a band yet.`} <a href="#party" id="tobands">${p.me ? "Start one in Backstage &rarr; Bands" : "See the bands"}</a></div>`}</div>
+      : `<div class="faint">${p.me ? "Not in a band yet." : `${esc(p.name)} isn't in a band yet.`} <a href="#party" id="tobands">${p.me ? "Start one in Friends &rarr; Bands" : "See the bands"}</a></div>`}</div>
     <div class="card"><div class="row spread wrap" style="gap:10px"><h2 style="margin:0">Scores</h2>${p.me ? `<div class="row wrap" style="gap:8px">
         <button class="btn small" id="scorecog" title="Which difficulties count" aria-label="Which difficulties count">${ICON.settings} Difficulties</button>
         <button class="btn small primary" id="scoreadd">+ Log a score</button></div>` : ""}</div>
@@ -2745,7 +2769,8 @@ async function renderProfile() {
           `<button class="${prof.where === k ? "on" : ""}" data-pw="${k}">${l}</button>`).join("")}</div></div>
       <input id="profq" type="search" placeholder="Search ${esc(p.name)}'s songs" value="${esc(prof.q)}" style="width:100%;margin:8px 0 4px">
       <div id="profsongs"></div></div>
-    ${owner() ? `<div class="card" id="profconn"><h2>Phones and card</h2><span class="spinner"></span></div>` : ""}`, `<button class="btn small" data-go="party">&larr; Backstage</button>`);
+    ${p.me ? `</div>` : owner() ? `<div class="card" id="profconn"><h2>Phones and card</h2><span class="spinner"></span></div>` : ""}`,
+    p.me ? "" : `<button class="btn small" data-go="party">&larr; Friends</button>`);
   if (owner()) personLinks(p.name, p.me).catch((e) => { const b = $("#profconn"); if (b) b.innerHTML = `<h2>Phones and card</h2><span class="chip red">${esc(e.message)}</span>`; });
   const draw = () => {
     const q = prof.q.toLowerCase().trim();
@@ -2795,30 +2820,46 @@ async function renderProfile() {
     try { S.me = await post("/api/me", { color: b.dataset.color }); await loadPeople(); toast("Colour saved"); renderProfile(); } catch (e) { toast(e.message); }
   });
   const tb = $("#tobands"); if (tb) tb.onclick = () => { partyTab = "bands"; };
-  if (p.me) wireHomeBase(p);
+  if (p.me) wireMe(p);
 }
 
-// Your home base: a colour theme for the whole app and the line under the logo
-function homeBaseHTML(p) {
+// Customize (your own profile): avatar, colour, and your home base: the line under the logo and a colour theme for the whole app
+function lookHTML(p) {
   const groups = [...new Set(THEMES.map((t) => t[3]))], cur = p.theme || "wizard";
-  return `<div class="card"><details class="fold" id="hbfold"${prof.hbOpen ? " open" : ""}><summary><h2>Your home base</h2> <span class="faint">${esc(themeName(cur))} theme</span></summary>
-    <p class="faint" style="margin:6px 0 12px">Your theme changes the whole app for you, on every phone or PC you're signed in on. Your friends see it on your profile.</p>
-    <label class="faint" for="hbtext" style="font-size:13px">The line under the logo</label>
-    <div class="homefield" style="margin:4px 0 6px"><input id="hbtext" maxlength="32" placeholder="${esc(`${p.name}'s home base`)}" value="${esc(p.home_label || "")}">
-      <button class="btn small" id="hbsave">Save</button></div>
-    ${groups.map((g) => `<div class="themegroup">${g}</div><div class="themegrid">${THEMES.filter((t) => t[3] === g).map(([id, name, blurb]) =>
-      `<button class="themeopt themed${cur === id ? " on" : ""}" data-theme="${id}" data-pick="${id}" aria-pressed="${cur === id}">
-        <div class="tp"><i></i><i></i><i></i></div><b>${esc(name)}</b><span>${esc(blurb)}</span></button>`).join("")}</div>`).join("")}
-  </details></div>`;
+  return `<div class="card"><h2>Avatar and colour</h2>
+      <div class="row wrap" style="gap:16px;align-items:center">${avatar(p.name, p.color, "big", false)}
+        <div><button class="btn" id="profav">${p.avatar || p.photo ? "Edit avatar" : "Make an avatar"}</button>
+          <div class="faint" style="margin-top:6px">Build one from parts, or use a photo.</div></div></div>
+      <label class="field" style="margin-top:16px">Your colour <span class="faint">on your name and on songs you add</span></label>
+      <div class="swatches">${(S.me.colors || []).map((c) => `<button class="swatch${c === S.me.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Use this colour"></button>`).join("")}</div>
+      ${owner() ? "" : `<label class="field" style="margin-top:16px">Your name</label><div class="row" style="gap:10px;align-items:center"><b>${esc(p.name)}</b><button class="btn small" id="rename">Change name</button></div>`}</div>
+    <div class="card"><h2>Home base</h2>
+      <p class="faint" style="margin-top:0">Your theme changes the whole app for you, on every phone or PC you're signed in on. Friends see it on your profile.</p>
+      <label class="faint" for="hbtext" style="font-size:13px">The line under the logo</label>
+      <div class="homefield" style="margin:4px 0 6px"><input id="hbtext" maxlength="32" placeholder="${esc(`${p.name}'s home base`)}" value="${esc(p.home_label || "")}">
+        <button class="btn small" id="hbsave">Save</button></div>
+      ${groups.map((g) => `<div class="themegroup">${g}</div><div class="themegrid">${THEMES.filter((t) => t[3] === g).map(([id, name, blurb]) =>
+        `<button class="themeopt themed${cur === id ? " on" : ""}" data-theme="${id}" data-pick="${id}" aria-pressed="${cur === id}">
+          <div class="tp"><i></i><i></i><i></i></div><b>${esc(name)}</b><span>${esc(blurb)}</span></button>`).join("")}</div>`).join("")}</div>`;
 }
-function wireHomeBase(p) {
-  const fold = $("#hbfold"); fold.ontoggle = () => { prof.hbOpen = fold.open; };  // stays open when the page redraws
+// Account: your card, hub handle and backup (the PC's owner), your phones, and the home screen tip
+function accountHTML() {
+  return `${owner() ? `<div class="card" id="myprof"><h2>Card, hub and backup</h2><div class="empty"><span class="spinner"></span></div></div>
+      <div class="card" id="profconn"><h2>Phones and card</h2><span class="spinner"></span></div>` : ""}
+    <div class="card"><h2>Put RockWizard on your home screen</h2>
+      <p class="faint" style="margin-top:0">${standalone() ? "You're already using it from your home screen." : "It opens full screen with its own icon, like any other app."}</p>${HOME_STEPS}</div>`;
+}
+function wireMe(p) {
+  showMeTab();
+  $$("[data-mtab]").forEach((b) => b.onclick = () => { meTab = b.dataset.mtab; showMeTab(); });
+  if (owner()) api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Card, hub and backup</h2><p class="chip red">${esc(e.message)}</p>`; });
+  const rn = $("#rename");
+  if (rn) rn.onclick = async () => { await askName(true); renderNav(); const h = "#" + meHash(); if (location.hash === h) render(); else location.hash = h; };
   $$("[data-pick]").forEach((b) => b.onclick = async () => {
     const t = b.dataset.pick;
     applyTheme(t);  // straight away; the server keeps it for your other devices
     $$("[data-pick]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
     const head = $(".profhead"); if (head) head.dataset.theme = t;
-    const sum = $("#hbfold summary .faint"); if (sum) sum.textContent = `${themeName(t)} theme`;
     try { S.me = await post("/api/me", { theme: t }); p.theme = t; toast(`${themeName(t)} it is`); }
     catch (e) { toast(e.message); applyTheme(p.theme); }
   });
@@ -2851,7 +2892,7 @@ async function personLinks(name, me) {
         <div class="faint">${esc(ago(d.last))}</div></div>
         <label class="row faint" style="gap:6px;white-space:nowrap" title="Your own devices can do everything here"><input type="checkbox" data-mine="${d.id}" ${d.owner ? "checked" : ""}> Yours</label>
         <button class="btn small" data-forget="${d.id}">Forget</button></div>`).join("")
-      : `<div class="faint">${me ? "No phones of yours here." : `No phone of ${esc(name)}'s is here. Invite one in Backstage &rarr; Invite.`}</div>`}
+      : `<div class="faint">${me ? "No phones of yours here." : `No phone of ${esc(name)}'s is here. Invite one in Friends &rarr; Invite.`}</div>`}
     ${me ? "" : `<label class="field" style="margin-top:14px">Card from their own RockWizard</label>
     ${g ? `<div class="item"><div class="grow"><b>${esc(g.card_name)}</b>${g.handle ? ` <span class="faint">@${esc(g.handle)}</span>` : ""}
         <div class="faint">${esc(counts || "Shares only who they are")}${g.games.length ? ` · plays ${esc(g.games.join(" and "))}` : ""} · card from ${esc(new Date(g.made * 1000).toLocaleDateString())}</div></div>
@@ -3128,7 +3169,7 @@ async function renderBand() {
   const id = hashArg("id");
   let b;
   try { [b] = await Promise.all([api("/api/bands/" + encodeURIComponent(id)), S.peopleList.length ? null : loadPeople()]); }
-  catch (e) { page("Band", "", `<div class="card empty">${esc(e.message)}</div>`, `<button class="btn small" data-go="party">&larr; Backstage</button>`); return; }
+  catch (e) { page("Band", "", `<div class="card empty">${esc(e.message)}</div>`, `<button class="btn small" data-go="party">&larr; Friends</button>`); return; }
   if (view() !== "band" || hashArg("id") !== id) return;
   const me = pkey(S.me.who), member = inBand(b), lead = owner() || pkey(b.by) === me, edit = member || owner();
   if (!b.setlists.some((s) => s.id === bandSel)) bandSel = (b.setlists[0] || {}).id || "";
@@ -3175,7 +3216,7 @@ async function renderBand() {
           <div class="grow" style="min-width:0"><b class="ellipsis">${esc(h.name)}</b><div class="faint">${h.state === "live" ? "On now" : since(h.t)}${h.bands > 1 ? ` · ${plural(h.votes, "vote")}` : ""}</div></div>
           ${h.won ? `<span class="chip yellow">Won the battle</span>` : ""}</div>`).join("")
         : `<div class="faint" style="margin-top:8px">No gigs played yet.</div>`}</div>`,
-    `<button class="btn small" data-go="party">&larr; Backstage</button>${lead ? `<button class="btn small" id="bren">Rename</button><button class="btn small danger" id="bdel">Delete band</button>` : ""}${member ? `<button class="btn small" id="bleave">Leave</button>` : ""}`);
+    `<button class="btn small" data-go="party">&larr; Friends</button>${lead ? `<button class="btn small" id="bren">Rename</button><button class="btn small danger" id="bdel">Delete band</button>` : ""}${member ? `<button class="btn small" id="bleave">Leave</button>` : ""}`);
 
   const send = async (body, done) => {
     try { const r = await bandOp(id, body); if (r.deleted) { partyTab = "bands"; location.hash = "party"; return; } if (done) done(r); renderBand(); }
@@ -3269,10 +3310,10 @@ async function renderGig() {
   const id = hashArg("id");
   let g, bands;
   try { [g, bands] = await Promise.all([api("/api/gigs/" + encodeURIComponent(id)), api("/api/bands")]); }
-  catch (e) { page("Gig", "", `<div class="card empty">${esc(e.message)}</div>`, `<button class="btn small" data-go="party">&larr; Backstage</button>`); return; }
+  catch (e) { page("Gig", "", `<div class="card empty">${esc(e.message)}</div>`, `<button class="btn small" data-go="party">&larr; Friends</button>`); return; }
   if (view() !== "gig" || hashArg("id") !== id) return;
   const run = g.can_run, total = g.lineup.reduce((t, x) => t + x.length, 0);
-  const actions = `<button class="btn small" data-go="party">&larr; Backstage</button><button class="btn small" id="poster">Poster</button>${run ? `<button class="btn small" id="gren">Rename</button><button class="btn small danger" id="gdel">Delete</button>` : ""}`;
+  const actions = `<button class="btn small" data-go="party">&larr; Friends</button><button class="btn small" id="poster">Poster</button>${run ? `<button class="btn small" id="gren">Rename</button><button class="btn small danger" id="gdel">Delete</button>` : ""}`;
   const sub = `<span class="chip ${GIG_STATE[g.state][0]}">${GIG_STATE[g.state][1]}</span> Put on by <b class="link" data-user="${esc(g.by)}">${esc(g.by)}</b> · ${plural(g.lineup.length, "band")}${total ? ` · ${fmtLen(total)}` : ""}`;
   let body = "";
   if (g.state === "planned") {
@@ -3287,7 +3328,7 @@ async function renderGig() {
           ${run || x.mine ? `<button class="btn small danger" data-grm="${i}" aria-label="Take off the lineup">&#10005;</button>` : ""}</div></div>`).join("")
       : `<div class="empty">No bands on the lineup yet.</div>`}
       ${free.length ? `<div class="row wrap" style="gap:8px;margin-top:14px"><select id="addband">${free.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("")}</select><button class="btn small" id="addbandbtn">Add to the lineup</button></div>`
-        : bands.length ? "" : `<p class="faint">No bands yet: start one in Backstage &rarr; Bands.</p>`}</div>
+        : bands.length ? "" : `<p class="faint">No bands yet: start one in Friends &rarr; Bands.</p>`}</div>
       ${run ? `<div class="card row spread wrap" style="gap:10px"><span>Ready? Starting the show locks the lineup and opens the voting.</span><button class="btn primary big" id="gstart" ${g.lineup.length ? "" : "disabled"}>Start the show</button></div>` : ""}`;
   } else {
     const x = g.lineup[g.slot] || g.lineup[0], live = g.state === "live";
@@ -3586,20 +3627,29 @@ const isPhone = () => /iPhone|iPad|Android/i.test(navigator.userAgent);
 const standalone = () => !!navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 const HOME_STEPS = `<ol class="steps"><li><b>iPhone:</b> in Safari tap <b>Share</b>, then <b>Add to Home Screen</b>.</li>
   <li><b>Android:</b> in Chrome tap the <b>&#8942;</b> menu, then <b>Add to Home screen</b>.</li></ol>`;
-async function inviteHTML() {
-  const inv = await api("/api/invite");
+// Invite someone: on a phone (they scan a code) or with a RockWizard of their own (you send a link)
+function inviteChooser() {
+  const [m, close] = dialog(`<h2 style="margin-top:0">Invite someone</h2>
+    <button class="btn inviteopt" id="invphone"><b>On a phone</b><span>They scan a code with their camera and type their name. Songs they add carry it.</span></button>
+    <button class="btn inviteopt" id="invhub"><b>With their own RockWizard</b><span>You send a link that links your two apps: you see each other's cards, songs and scores.</span></button>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-close>Cancel</button></div>`);
+  $("#invphone", m).onclick = () => { close(); phoneInvite(); };
+  $("#invhub", m).onclick = () => { close(); showInvite(""); };
+}
+async function phoneInvite() {
+  let inv;
+  try { inv = await api("/api/invite"); } catch (e) { toast(e.message); return; }
   const codes = inv.codes || [];
-  return `<div class="card"><h2>Bring a friend in</h2>
-      ${codes.length ? `<p style="margin-top:0">They scan a code with their phone's camera, type their name, and they're in. Songs they add carry their name.</p>
-        <div class="row wrap" style="align-items:flex-start;gap:24px">${codes.map((c, i) => `<div class="invcode">
-          <div class="qr" data-i="${i}">${c.qr}</div><b>${esc(c.label)}</b>
-          <p class="faint" style="margin:4px 0 10px">${esc(c.hint)}</p>
-          <button class="btn primary small showbig" data-i="${i}">Show it big</button></div>`).join("")}</div>
-        ${codes.some((c) => c.kind !== "wifi") ? "" : `<p class="faint">To join from away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both.</p>`}`
-      : owner() ? `<p class="muted">No network address found for this PC, so there's no code to show.</p>`
-      : `<p style="margin:0">Ask <b>${esc(inv.owner)}</b> to open <b>Backstage → Invite</b> and show the code. Only the host can let new people in.</p>`}</div>
-    <div class="card"><h2>Put RockWizard on your home screen</h2>
-      <p class="faint" style="margin-top:0">${standalone() ? "You're already using it from your home screen." : "It opens full screen with its own icon, like any other app."}</p>${HOME_STEPS}</div>`;
+  const [m] = dialog(`<h2 style="margin-top:0">Invite someone on a phone</h2>
+    ${codes.length ? `<p class="muted" style="margin-top:0">They scan a code with their phone's camera, type their name, and they're in. Songs they add carry their name.</p>
+      <div class="row wrap" style="align-items:flex-start;gap:24px">${codes.map((c, i) => `<div class="invcode">
+        <div class="qr" data-i="${i}">${c.qr}</div><b>${esc(c.label)}</b>
+        <p class="faint" style="margin:4px 0 10px">${esc(c.hint)}</p>
+        <button class="btn primary small showbig" data-i="${i}">Show it big</button></div>`).join("")}</div>
+      ${codes.some((c) => c.kind !== "wifi") ? "" : `<p class="faint">To join from away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both.</p>`}`
+      : `<p class="muted">No network address found for this PC, so there's no code to show.</p>`}
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" data-close>Done</button></div>`);
+  wireInvite(m);
 }
 function wireInvite(body) {
   body.querySelectorAll(".showbig").forEach((b) => b.onclick = () => {

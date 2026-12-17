@@ -195,8 +195,8 @@ main{max-width:480px;padding:28px}h1{margin:0 0 6px}h1 span{color:#c4a7ff}p,li{c
 <body><main><span class="ok">Hub is up</span><h1>Rock<span>Wizard</span> hub</h1>
 <p>This is where RockWizards find each other. There's nothing to do on this page: you use the hub from inside your own RockWizard.</p>
 <ol><li>Open your RockWizard and go to <b>Settings &rarr; You &rarr; RockWizard hub</b>. Turn it on and claim an @handle.</li>
-<li>To link with a friend, go to <b>Backstage &rarr; People &rarr; Invite someone</b> and send them the link.</li>
-<li>If they sent you a code, go to <b>Backstage &rarr; People &rarr; Join someone's</b>.</li></ol>
+<li>To link with a friend, go to <b>Friends &rarr; People &rarr; Invite someone</b> and send them the link.</li>
+<li>If they sent you a code, go to <b>Friends &rarr; People &rarr; Join someone's</b>.</li></ol>
 <p>Only your profile card is kept here (your name, look and what you chose to share), never your songs or anything secret.</p></main></body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -211,7 +211,7 @@ main{max-width:420px;padding:28px}code{display:block;font-size:30px;letter-spaci
 small{color:#a9a5bd}a{color:#c4a7ff}</style></head>
 <body><main><h1>Link up on RockWizard</h1><p>Someone wants to link their RockWizard with yours. Once you're linked, each of you sees the other's songs and card.</p>
 <a class="go" href="http://127.0.0.1:8765/#party?join=${c}">Open in my RockWizard</a>
-<small>Open this on the PC that runs your RockWizard, with RockWizard running. On a phone or another PC? In RockWizard go to <b>Backstage &rarr; People &rarr; Join someone's</b> and enter this code:</small>
+<small>Open this on the PC that runs your RockWizard, with RockWizard running. On a phone or another PC? In RockWizard go to <b>Friends &rarr; People &rarr; Join someone's</b> and enter this code:</small>
 <code>${c}</code><p>It works once and lasts a week. No RockWizard yet? <a href="https://github.com/mastroja/rock-wizard">Get it here</a>.</p></main></body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }

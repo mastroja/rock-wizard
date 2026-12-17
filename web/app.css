@@ -1018,3 +1018,20 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
 .pathchip { font-family: ui-monospace, Consolas, monospace; font-size: 13px; padding: 2px 8px; border-radius: 6px; background: var(--bg2); word-break: break-all; }
 .check-inline { display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--muted); white-space: nowrap; }
 @media (max-width: 560px) { .sstep { flex-wrap: wrap; } .sstep .sact { margin-left: 42px; } .dltiles { margin-left: 0; } }
+
+/* Settings is the gear at the top on phones; the five tabs below are Create, Queue, Songs, Friends and Me */
+.mright { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mgear { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 50%; cursor: pointer; padding: 0;
+  border: 1px solid var(--border); background: rgba(var(--card-a-rgb), .8); color: var(--muted); }
+.mgear svg { width: 20px; height: 20px; }
+.mgear.on { color: var(--accent); border-color: var(--accent); }
+/* the Invite someone chooser */
+.inviteopt { display: grid; gap: 3px; width: 100%; text-align: left; margin-top: 10px; padding: 14px 16px; white-space: normal; height: auto; }
+.inviteopt span { color: var(--muted); font-size: 13px; font-weight: 400; }
+
+@media (max-width: 760px) {
+  .mright { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+  .mright .pill { min-width: 0; flex: 0 1 auto; }
+  .mright .pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-top .brand { flex: none; }
+}
