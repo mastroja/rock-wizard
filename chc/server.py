@@ -437,6 +437,19 @@ async def access(request: Request, call_next):
     return response
 
 
+def _visiting(request: Request, name: str) -> dict | None:
+    """A guest who has a RockWizard of their own and is using this one: the app says whose it is, and wears
+    the host's theme and home line, so it's plain they're in someone else's. Plain guests (no card of
+    their own here) and the host's own devices get None."""
+    if not name or is_owner(request):
+        return None
+    key = social.key_of(name)
+    if not any(social.key_of(guests.here_name(g)) == key for g in guests.all_guests()):
+        return None
+    host = owner_name()
+    return {"host": host, "theme": social.theme_of(host), "home": social.home_of(host) or f"{host}'s home base"}
+
+
 @app.get("/api/me")
 def me(request: Request):
     d = device_of(request)
@@ -446,7 +459,7 @@ def me(request: Request):
             "avatar": social.avatar_of(name) if name else None, "avatar_parts": social.AVATAR_PARTS,
             "photo": social.photo_of(name) if name else 0, "logo_parts": social.LOGO_PARTS,
             "theme": social.theme_of(name) if name else "wizard", "themes": social.THEMES,
-            "home": social.home_of(name) if name else ""}
+            "home": social.home_of(name) if name else "", "visiting": _visiting(request, name)}
 
 
 @app.post("/api/me")
@@ -2655,7 +2668,7 @@ def _hub_ensure_on() -> bool:
 
 def _hub_call(fn, *a):
     if not cfg.get("hub_on"):
-        raise HTTPException(400, "Turn on the RockWizard hub first (Settings > You)")
+        raise HTTPException(400, "Turn on the RockWizard hub first (Me > Account)")
     try:
         return fn(cfg, *a)
     except hub.HubError as e:

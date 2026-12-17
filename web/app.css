@@ -1035,3 +1035,9 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
   .mright .pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mobile-top .brand { flex: none; }
 }
+
+/* "You're using Jacob's RockWizard": shown to a guest who has a RockWizard of their own */
+.visitbar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 16px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--accent); background: linear-gradient(90deg, rgba(var(--accent-rgb), .22), rgba(var(--accent-rgb), .06)); }
+.visitbar b { font-family: var(--display); }
+.visitbar span { color: var(--muted); font-size: 13.5px; }

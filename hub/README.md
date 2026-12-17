@@ -6,7 +6,7 @@ audio, charts, folders or settings, and it stores no secrets: an app sends its p
 the profile id is worked out from it (`idOf` in `src/index.js`, `identity.id_of` in the app).
 
 The app's side is `chc/hub.py` (calls) and the hub section of `chc/server.py` (sync every 5 minutes
-while the hub is on in Settings > You).
+while the hub is on in Me > Account).
 
 ## Try it on this PC
 

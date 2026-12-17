@@ -2,7 +2,7 @@
 
 The hub keeps this profile's card and @handle, makes invite codes, and hands this app the cards
 of the people who accepted its invites (its guests). Nothing goes to the hub until the owner
-switches it on in Settings > You (cfg["hub_on"]).
+switches it on in Me > Account (cfg["hub_on"]).
 
 The app proves who it is with its profile secret (chc.identity), sent over https only. The hub
 works out the profile id from it, so it never has to store a secret.

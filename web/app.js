@@ -96,6 +96,10 @@ function applyTheme(theme, home) {
   if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bg").trim() || "#0c0d1a";
   if (home !== undefined) document.querySelectorAll(".homebase").forEach((el) => { el.textContent = home || ""; });
 }
+// A guest who has a RockWizard of their own is in someone else's: the app wears the host's theme and home line
+const applyMyTheme = () => { const v = S.me.visiting; if (v) applyTheme(v.theme, v.home); else applyTheme(S.me.theme, homeText(S.me)); };
+const visitBanner = () => S.me.visiting ? `<div class="visitbar" role="status"><b>You're using ${esc(S.me.visiting.host)}'s RockWizard</b>
+  <span>This is their PC, their songs and their charts. Your own RockWizard is separate.</span></div>` : "";
 // the last theme straight away, so the app doesn't flash purple before /api/me answers
 try { applyTheme(localStorage.getItem("rw-theme") || "wizard", localStorage.getItem("rw-home") || ""); } catch (e) { /* private mode */ }
 const themeVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -433,7 +437,7 @@ function page(title, sub, body, actions = "") {
   $("#main").classList.toggle("enter", lastPage !== title);
   lastPage = title;
   delete $("#main").dataset.stabon;  // Settings sets it again (showSettingsTab)
-  $("#main").innerHTML = `<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${tabs}${body}`;
+  $("#main").innerHTML = `${visitBanner()}<div class="top"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}</div><div class="row">${actions}</div></div>${tabs}${body}`;
 }
 const render = () => ((!owner() && view() === "library" ? renderCreate : { create: renderCreate, queue: renderQueue, songs: renderLive, staging: renderStaging, live: renderLive, party: renderParty, me: renderMe, library: renderLibrary, settings: renderSettings, profile: renderProfile, band: renderBand, gig: renderGig }[view()]) || renderCreate)();
 
@@ -1794,7 +1798,7 @@ function joinSomeone(code = "") {
         const people = S.peopleList.filter((p) => !p.me && !carded.has(pkey(p.name)));
         const match = people.find((p) => pkey(p.name) === pkey(r.host.name));
         who.innerHTML = `<p style="margin-top:0">Link with <b>${esc(r.host.name)}</b>'s RockWizard${r.host.handle ? ` (@${esc(r.host.handle)})` : ""}?
-            They'll see your card: your name, look and what you share in Settings &rarr; You.</p>
+            They'll see your card: your name, look and what you share in Me &rarr; Account.</p>
           ${people.length ? `<label class="field">Who is ${esc(r.host.name)} here?</label>
             <select id="joinas" style="width:100%;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px;font:inherit">${people.map((p) => `<option value="${esc(p.name)}" ${p === match ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
               <option value="" ${match ? "" : "selected"}>Someone new: ${esc(r.host.name)}</option></select>
@@ -2142,6 +2146,7 @@ async function socialTick(st) {
     if (st.social !== S.socialRev) {
       const first = S.socialRev < 0;
       S.socialRev = st.social;
+      if (!first && !S.me.owner) api("/api/me").then((m) => { const was = !!S.me.visiting; S.me = m; if (was !== !!m.visiting) { applyMyTheme(); render(); } }).catch(() => {});
       loadPeople().then(() => {
         if (first) return;
         const typing = document.activeElement && document.activeElement.matches("input, textarea, select");
@@ -2833,14 +2838,14 @@ function lookHTML(p) {
       <label class="field" style="margin-top:16px">Your colour <span class="faint">on your name and on songs you add</span></label>
       <div class="swatches">${(S.me.colors || []).map((c) => `<button class="swatch${c === S.me.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Use this colour"></button>`).join("")}</div>
       ${owner() ? "" : `<label class="field" style="margin-top:16px">Your name</label><div class="row" style="gap:10px;align-items:center"><b>${esc(p.name)}</b><button class="btn small" id="rename">Change name</button></div>`}</div>
-    <div class="card"><h2>Home base</h2>
+    ${S.me.visiting ? `<div class="card"><h2>Home base</h2><p class="muted" style="margin:0">You're using ${esc(S.me.visiting.host)}'s RockWizard, so it wears their theme and home line. Pick yours on your own RockWizard.</p></div>` : `<div class="card"><h2>Home base</h2>
       <p class="faint" style="margin-top:0">Your theme changes the whole app for you, on every phone or PC you're signed in on. Friends see it on your profile.</p>
       <label class="faint" for="hbtext" style="font-size:13px">The line under the logo</label>
       <div class="homefield" style="margin:4px 0 6px"><input id="hbtext" maxlength="32" placeholder="${esc(`${p.name}'s home base`)}" value="${esc(p.home_label || "")}">
         <button class="btn small" id="hbsave">Save</button></div>
       ${groups.map((g) => `<div class="themegroup">${g}</div><div class="themegrid">${THEMES.filter((t) => t[3] === g).map(([id, name, blurb]) =>
         `<button class="themeopt themed${cur === id ? " on" : ""}" data-theme="${id}" data-pick="${id}" aria-pressed="${cur === id}">
-          <div class="tp"><i></i><i></i><i></i></div><b>${esc(name)}</b><span>${esc(blurb)}</span></button>`).join("")}</div>`).join("")}</div>`;
+          <div class="tp"><i></i><i></i><i></i></div><b>${esc(name)}</b><span>${esc(blurb)}</span></button>`).join("")}</div>`).join("")}</div>`}`;
 }
 // Account: your card, hub handle and backup (the PC's owner), your phones, and the home screen tip
 function accountHTML() {
@@ -2854,7 +2859,8 @@ function wireMe(p) {
   $$("[data-mtab]").forEach((b) => b.onclick = () => { meTab = b.dataset.mtab; showMeTab(); });
   if (owner()) api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Card, hub and backup</h2><p class="chip red">${esc(e.message)}</p>`; });
   const rn = $("#rename");
-  if (rn) rn.onclick = async () => { await askName(true); renderNav(); const h = "#" + meHash(); if (location.hash === h) render(); else location.hash = h; };
+  if (rn) rn.onclick = async () => { await askName(true); applyMyTheme(); renderNav(); const h = "#" + meHash(); if (location.hash === h) render(); else location.hash = h; };
+  if (!$("#hbtext")) return;  // a visitor has no picker
   $$("[data-pick]").forEach((b) => b.onclick = async () => {
     const t = b.dataset.pick;
     applyTheme(t);  // straight away; the server keeps it for your other devices
@@ -4287,7 +4293,7 @@ async function askName(again = false) {
 (async () => {
   try { S.settings = await api("/api/settings"); S.me = await api("/api/me"); } catch (e) { $("#main").innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
   if (!S.me.owner && !S.me.name) await askName();
-  applyTheme(S.me.theme, homeText(S.me));
+  applyMyTheme();
   loadPeople().then(() => { if (["queue", "staging", "live"].includes(view())) render(); });  // names get their colours
   loadHearts();
   renderNav(); render(); refresh();
