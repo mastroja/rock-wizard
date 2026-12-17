@@ -169,7 +169,7 @@ html[data-theme="alex"] .homebase { letter-spacing: -.1em; }
 html[data-theme="alex"] body::after {
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .1 0 0 0 0 .1 0 0 0 0 .1 0 0 0 .1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 180px 180px,
               linear-gradient(rgba(243, 240, 232, .46), rgba(243, 240, 232, .46)),
-              url("/static/img/alex-poster.jpg") center 48% / cover no-repeat; }
+              url("/static/img/alex-poster.jpg?v=2") center 48% / cover no-repeat; }
 html[data-theme="alex"] body::before { background: none; animation: none; }
 /* cards are near-solid paper so the text stays clear of the line art behind them */
 html[data-theme="alex"] .card { background: linear-gradient(180deg, rgba(var(--card-a-rgb), .95), rgba(var(--card-b-rgb), .95)); }
