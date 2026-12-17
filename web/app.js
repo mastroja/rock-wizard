@@ -1698,7 +1698,7 @@ function showMyCard(c) {
 function showMyHub(h) {
   const box = $("#myhub"); if (!box) return;
   if (!h.on) {
-    box.innerHTML = `<p class="muted" style="margin-top:0">Put your card on the hub so friends with a RockWizard of their own can be guests here by invite, and their cards come to you by themselves. Only your card goes: never songs, audio, folders or settings.</p>
+    box.innerHTML = `<p class="muted" style="margin-top:0">Link with friends who have a RockWizard of their own: you each see the other's card and songs. Inviting someone (Backstage &rarr; People) turns this on by itself. Only your card goes online: never audio, folders or settings.</p>
       ${h.error ? `<p class="chip red">${esc(h.error)}</p>` : ""}
       <button class="btn" id="hubon">Use the hub</button>`;
     $("#hubon", box).onclick = async () => {
@@ -1715,8 +1715,8 @@ function showMyHub(h) {
     <div class="row" style="gap:8px;margin-top:10px"><input id="hubhandle" class="grow" maxlength="31" placeholder="@yourname" value="${h.handle ? "@" + esc(h.handle) : ""}">
       <button class="btn" id="hubclaim">${h.handle ? "Change" : "Claim"}</button></div>
     <div class="faint" style="margin-top:4px">Your @handle: how friends know it's you. 3 to 30 letters, numbers or _.</div>
-    ${h.hosts.length ? `<label class="field" style="margin-top:12px">You're a guest on</label>${h.hosts.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""}<div class="faint">Their RockWizard gets your card</div></div>
-      <button class="btn small" data-hubleave="${esc(x.id)}" data-hubname="${esc(x.name)}">Leave</button></div>`).join("")}` : ""}
+    ${h.hosts.length ? `<label class="field" style="margin-top:12px">Linked with</label>${h.hosts.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""}<div class="faint">You each get the other's card</div></div>
+      <button class="btn small" data-hubleave="${esc(x.id)}" data-hubname="${esc(x.name)}">Unlink</button></div>`).join("")}` : ""}
     ${h.invites.length ? `<label class="field" style="margin-top:12px">Invites waiting</label>${h.invites.map((x) => `<div class="item"><div class="grow"><b style="letter-spacing:2px">${esc(x.code)}</b>${x.for ? ` <span class="faint">for ${esc(x.for)}</span>` : ""}<div class="faint">Until ${esc(new Date(x.expires * 1000).toLocaleDateString())}</div></div>
       <button class="btn small" data-hubcancel="${esc(x.code)}">Cancel</button></div>`).join("")}` : ""}
     <details style="margin-top:12px"><summary class="faint" style="cursor:pointer">Stop using the hub</summary>
@@ -1727,7 +1727,7 @@ function showMyHub(h) {
   $("#hubclaim", box).onclick = () => again(post("/api/hub/handle", { handle: $("#hubhandle", box).value }).then((r) => { toast(r.handle ? `You're @${r.handle}` : "Handle removed"); return r; }));
   $("#huboff", box).onclick = () => again(post("/api/hub", { on: false }));
   $("#hubremove", box).onclick = () => { if (confirm("Remove your card and @handle from the hub? Guests who came through the hub leave your app, and you leave theirs.")) again(post("/api/hub", { remove: true })); };
-  $$("[data-hubleave]", box).forEach((b) => b.onclick = () => { if (confirm(`Leave ${b.dataset.hubname}'s RockWizard? They stop getting your card.`)) again(post("/api/hub/leave", { id: b.dataset.hubleave })); });
+  $$("[data-hubleave]", box).forEach((b) => b.onclick = () => { if (confirm(`Unlink from ${b.dataset.hubname}? You both stop getting each other's card.`)) again(post("/api/hub/leave", { id: b.dataset.hubleave })); });
   $$("[data-hubcancel]", box).forEach((b) => b.onclick = () => again(api(`/api/hub/invite/${b.dataset.hubcancel}`, { method: "DELETE" })));
 }
 
@@ -1747,42 +1747,64 @@ function dialog(html) {
 async function showInvite(forName = "") {
   let inv;
   try { inv = await post("/api/hub/invite", { for: forName }); } catch (e) { toast(e.message); return; }
+  if (inv.turned_on) toast("The RockWizard hub is on now");
   const [m] = dialog(`<h2 style="margin-top:0">${forName ? `Invite ${esc(forName)}` : "Invite someone"}</h2>
-    <p class="muted" style="margin-top:0">${forName ? `Send this to ${esc(forName)}. When they enter it in their own RockWizard (Backstage &rarr; People &rarr; Join someone's), their card links to ${esc(forName)} here.` : "Send this to someone with a RockWizard of their own. They enter it in Backstage &rarr; People &rarr; Join someone's, and become a guest here."}</p>
+    <p class="muted" style="margin-top:0">Send ${forName ? esc(forName) : "them"} this link. When they open it on the PC that runs their RockWizard, it opens there and links your two apps${forName ? `: their card comes to ${esc(forName)} here, and yours goes to them` : " both ways"}.</p>
     <div style="font-size:30px;letter-spacing:5px;font-weight:700;text-align:center;margin:14px 0">${esc(inv.code)}</div>
     <div class="faint" style="text-align:center;word-break:break-all">${esc(inv.link)}</div>
     <p class="faint">Works once, for a week.</p>
     <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" id="invcopy">Copy link</button><button class="btn primary" data-close>Done</button></div>`);
-  $("#invcopy", m).onclick = async () => { try { await navigator.clipboard.writeText(`Join my RockWizard: ${inv.link} (code ${inv.code})`); toast("Copied"); } catch (e) { toast("Couldn't copy: select the link instead"); } };
+  $("#invcopy", m).onclick = async () => { try { await navigator.clipboard.writeText(`Link up with my RockWizard: ${inv.link} (code ${inv.code})`); toast("Copied"); } catch (e) { toast("Couldn't copy: select the link instead"); } };
 }
 
-// Someone else's invite code: see whose it is, then join
-function joinSomeone() {
-  const [m, close] = dialog(`<h2 style="margin-top:0">Join someone's RockWizard</h2>
-    <p class="muted" style="margin-top:0">Enter the invite code they sent you. You'll be a guest on their RockWizard, and they'll get your card from the hub.</p>
-    <input id="joincode" maxlength="20" placeholder="ABCD2345" style="width:100%;font-size:20px;letter-spacing:3px;text-transform:uppercase" autocomplete="off">
+// Someone else's invite code: whose it is, who they are here, then link (both ways)
+function joinSomeone(code = "") {
+  const [m, close] = dialog(`<h2 style="margin-top:0">Link with someone's RockWizard</h2>
+    <p class="muted" style="margin-top:0">Enter the invite code they sent you. Once you're linked, you each see the other's card and songs.</p>
+    <input id="joincode" maxlength="20" placeholder="ABCD2345" value="${esc(code)}" style="width:100%;font-size:20px;letter-spacing:3px;text-transform:uppercase" autocomplete="off">
     <div id="joinwho" style="margin-top:10px"></div>
     <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="joingo">Next</button></div>`);
   const inp = $("#joincode", m), go = $("#joingo", m), who = $("#joinwho", m);
-  let ready = null;
+  let ready = null, busy = false;
   inp.oninput = () => { ready = null; go.textContent = "Next"; who.innerHTML = ""; };
   inp.focus();
   go.onclick = async () => {
+    if (busy) return;
+    busy = true; go.disabled = true;
     try {
       if (!ready) {
         const r = await post("/api/hub/join", { code: inp.value });
+        if (r.turned_on) toast("The RockWizard hub is on now");
         ready = inp.value;
-        who.innerHTML = r.already ? `<p>You're already a guest on <b>${esc(r.host.name)}</b>'s RockWizard.</p>`
-          : `<p>Join <b>${esc(r.host.name)}</b>'s RockWizard${r.host.handle ? ` (@${esc(r.host.handle)})` : ""}? They'll see your card: your name, look and what you switched on in Settings &rarr; You.</p>`;
-        go.textContent = r.already ? "Done" : "Join";
-        if (r.already) go.onclick = close;
+        if (r.already) {
+          who.innerHTML = `<p>You're already linked with <b>${esc(r.host.name)}</b>.</p>`;
+          go.textContent = "Done"; go.onclick = close;
+          return;
+        }
+        const [list] = await Promise.all([api("/api/guests"), loadPeople()]);
+        const carded = new Set(list.map((g) => pkey(g.name)));
+        const people = S.peopleList.filter((p) => !p.me && !carded.has(pkey(p.name)));
+        const match = people.find((p) => pkey(p.name) === pkey(r.host.name));
+        who.innerHTML = `<p style="margin-top:0">Link with <b>${esc(r.host.name)}</b>'s RockWizard${r.host.handle ? ` (@${esc(r.host.handle)})` : ""}?
+            They'll see your card: your name, look and what you share in Settings &rarr; You.</p>
+          ${people.length ? `<label class="field">Who is ${esc(r.host.name)} here?</label>
+            <select id="joinas" style="width:100%;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px;font:inherit">${people.map((p) => `<option value="${esc(p.name)}" ${p === match ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+              <option value="" ${match ? "" : "selected"}>Someone new: ${esc(r.host.name)}</option></select>
+            <div class="faint" style="margin-top:4px">Pick them if they've used your RockWizard on their phone, so they aren't here twice.</div>` : ""}`;
+        go.textContent = "Link";
         return;
       }
-      const r = await post("/api/hub/join", { code: ready, accept: true });
-      close(); toast(`You're a guest on ${r.host.name}'s RockWizard`);
+      const sel = $("#joinas", m);
+      const r = await post("/api/hub/join", { code: ready, accept: true, as: sel ? sel.value : "" });
+      close();
+      await loadPeople();
+      toast(r.needs_who ? `Linked. Pick who ${r.host.name} is in Backstage > People` : `You're linked with ${r.name}`);
+      if (view() === "party") render();
     } catch (e) { toast(e.message); }
+    finally { busy = false; go.disabled = false; }
   };
   inp.onkeydown = (e) => { if (e.key === "Enter") go.onclick(); };
+  if (code) go.onclick();
 }
 
 // Guests: someone's own RockWizard, added from the card file they send you (chc/guests.py).
@@ -2180,10 +2202,9 @@ async function peopleHTML() {
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const h = owner() ? await api("/api/hub").catch(() => null) : null;
   return `${owner() ? `<div class="row spread wrap" style="gap:10px;margin-bottom:12px"><span class="faint">Tap someone for their page, phones and card.</span>
-      <div class="row wrap" style="gap:8px">${h && h.on ? `<button class="btn small" id="hubinvite">Invite someone</button><button class="btn small" id="hubjoin">Join someone's</button>` : ""}
+      <div class="row wrap" style="gap:8px">${h ? `<button class="btn small" id="hubinvite">Invite someone</button><button class="btn small" id="hubjoin">Join someone's</button>` : ""}
       <label class="btn small" title="Someone with a RockWizard of their own sent you their card file">Add a card file<input type="file" id="cardadd" accept=".json,application/json" hidden></label></div></div>
-      ${h && !h.on ? `<p class="faint" style="margin-top:-4px">To invite friends who have a RockWizard of their own, turn on the hub in Settings &rarr; You.</p>` : ""}
-      ${h && h.pending.length ? `<div class="card">${h.pending.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""} accepted your invite
+      ${h && h.pending.length ? `<div class="card">${h.pending.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""} linked up with you
         <div class="faint">Who are they here?</div></div><button class="btn small primary" data-pend="${esc(x.id)}" data-pendname="${esc(x.name)}">Choose</button></div>`).join("")}</div>` : ""}` : ""}
     ${fameHTML(f)}
     <div class="people">${list.map((p) => `<div class="card person link" data-user="${esc(p.name)}">${avatar(p.name, p.color, "big" + (p.online ? " on" : ""), false)}
@@ -2201,7 +2222,7 @@ function wirePeople(body) {  // the person cards are links (data-user)
   const inp = $("#cardadd", body);
   if (inp) inp.onchange = async () => { const f = inp.files[0]; inp.value = ""; if (f && await addGuestFromFile(f)) renderParty(true); };
   const iv = $("#hubinvite", body); if (iv) iv.onclick = () => showInvite("");
-  const jn = $("#hubjoin", body); if (jn) jn.onclick = joinSomeone;
+  const jn = $("#hubjoin", body); if (jn) jn.onclick = () => joinSomeone();
   $$("[data-pend]", body).forEach((b) => b.onclick = async () => { if (await placePending({ id: b.dataset.pend, name: b.dataset.pendname })) renderParty(true); });
 }
 
@@ -2837,7 +2858,7 @@ async function personLinks(name, me) {
         <label class="btn small">Update<input type="file" data-cardfile accept=".json,application/json" hidden></label>
         <button class="btn small" id="cardrm">Remove</button></div>`
       : `<div class="faint">No card yet. When ${esc(name)} has a RockWizard of their own, invite them to link it, or add the card file they send you.</div>
-        <div class="row wrap" style="gap:8px;margin-top:8px">${hubOn ? `<button class="btn small" id="linkinvite">Invite ${esc(name)} to link</button>` : ""}
+        <div class="row wrap" style="gap:8px;margin-top:8px"><button class="btn small" id="linkinvite">Invite ${esc(name)} to link</button>
         <label class="btn small">Add a card file<input type="file" data-cardfile accept=".json,application/json" hidden></label></div>`}`}`;
   const li = $("#linkinvite", box); if (li) li.onclick = () => showInvite(name);
   $$("[data-mine]", box).forEach((c) => c.onchange = async () => {
@@ -4223,4 +4244,6 @@ async function askName(again = false) {
   setInterval(refresh, 1500);
   const h = location.hash.slice(1);
   if (h.startsWith("review=")) openReview(decodeURIComponent(h.slice(7)));
+  const jc = hashArg("join");  // from the hub's invite page: "Open in my RockWizard"
+  if (jc && S.me.owner) { history.replaceState(null, "", "#party"); joinSomeone(jc); }
 })();

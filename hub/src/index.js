@@ -134,7 +134,7 @@ async function previewInvite(req, env, code) {
   const id = await callerId(req);
   await profileOf(env, id);
   const [inv, host] = await inviteFor(env, code, id);
-  const already = await env.DB.prepare("SELECT 1 FROM guests WHERE host = ? AND guest = ?").bind(host.id, id).first();
+  const already = await env.DB.prepare("SELECT 1 FROM guests WHERE (host = ?1 AND guest = ?2) OR (host = ?2 AND guest = ?1)").bind(host.id, id).first();
   return json({ code: inv.code, host: who(host), already: !!already, expires: inv.expires });
 }
 
@@ -142,13 +142,14 @@ async function acceptInvite(req, env, code) {
   const id = await callerId(req);
   await profileOf(env, id);
   const [inv, host] = await inviteFor(env, code, id);
-  const t = now();
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO guests (host, guest, code, created) VALUES (?, ?, ?, ?) ON CONFLICT(host, guest) DO UPDATE SET code = excluded.code")
-      .bind(host.id, id, inv.code, t),
+  const t = now(), link = "INSERT INTO guests (host, guest, code, created) VALUES (?, ?, ?, ?) ON CONFLICT(host, guest) DO UPDATE SET code = excluded.code";
+  await env.DB.batch([   // a link goes both ways: each app gets the other's card
+    env.DB.prepare(link).bind(host.id, id, inv.code, t),
+    env.DB.prepare(link).bind(id, host.id, inv.code, t),
     env.DB.prepare("UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?").bind(id, t, inv.code),
   ]);
-  return json({ host: who(host) });
+  const card = await env.DB.prepare("SELECT card FROM profiles WHERE id = ?").bind(host.id).first();
+  return json({ host: who(host), card: { ...JSON.parse(card.card), handle: host.handle || "" } });
 }
 
 async function cancelInvite(req, env, code) {
@@ -171,16 +172,33 @@ async function listGuests(req, env, url) {
   }) });
 }
 
-async function removeGuest(req, env, guest) {   // the host takes someone off their app
-  const id = await callerId(req);
-  await env.DB.prepare("DELETE FROM guests WHERE host = ? AND guest = ?").bind(id, guest).run();
+async function unlink(env, a, b) {   // links go both ways, so ending one ends both
+  await env.DB.prepare("DELETE FROM guests WHERE (host = ?1 AND guest = ?2) OR (host = ?2 AND guest = ?1)").bind(a, b).run();
+}
+
+async function removeGuest(req, env, guest) {   // someone takes a linked person off their app
+  await unlink(env, await callerId(req), guest);
   return json({ removed: true });
 }
 
-async function leaveHost(req, env, host) {      // a guest leaves someone's app
-  const id = await callerId(req);
-  await env.DB.prepare("DELETE FROM guests WHERE host = ? AND guest = ?").bind(host, id).run();
+async function leaveHost(req, env, host) {      // the same, from the other side
+  await unlink(env, await callerId(req), host);
   return json({ left: true });
+}
+
+// What a person sees if they open the hub in a browser: what it is and where to go instead.
+function homePage() {
+  return new Response(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RockWizard hub</title><style>body{font:16px/1.55 system-ui,sans-serif;background:#0d0b18;color:#e8e6f0;display:grid;place-items:center;min-height:100vh;margin:0}
+main{max-width:480px;padding:28px}h1{margin:0 0 6px}h1 span{color:#c4a7ff}p,li{color:#a9a5bd}b{color:#e8e6f0}a{color:#c4a7ff}ol{padding-left:20px}
+.ok{display:inline-block;padding:3px 10px;border-radius:99px;background:#163d2c;color:#35d08b;font-size:13px;font-weight:600}</style></head>
+<body><main><span class="ok">Hub is up</span><h1>Rock<span>Wizard</span> hub</h1>
+<p>This is where RockWizards find each other. There's nothing to do on this page: you use the hub from inside your own RockWizard.</p>
+<ol><li>Open your RockWizard and go to <b>Settings &rarr; You &rarr; RockWizard hub</b>. Turn it on and claim an @handle.</li>
+<li>To link with a friend, go to <b>Backstage &rarr; People &rarr; Invite someone</b> and send them the link.</li>
+<li>If they sent you a code, go to <b>Backstage &rarr; People &rarr; Join someone's</b>.</li></ol>
+<p>Only your profile card is kept here (your name, look and what you chose to share), never your songs or anything secret.</p></main></body></html>`,
+    { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
 // A link someone taps in a message: says what to do with the code, nothing about who sent it.
@@ -188,9 +206,13 @@ function invitePage(code) {
   const c = esc(cleanCode(code).slice(0, 12));
   return new Response(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RockWizard invite</title><style>body{font:16px/1.5 system-ui,sans-serif;background:#0d0b18;color:#e8e6f0;display:grid;place-items:center;min-height:100vh;margin:0}
-main{max-width:420px;padding:28px}code{display:block;font-size:30px;letter-spacing:4px;margin:18px 0;color:#c4a7ff}p{color:#a9a5bd}</style></head>
-<body><main><h1>You're invited to someone's RockWizard</h1><p>Open your own RockWizard, go to <b>Backstage &rarr; People &rarr; Join someone's</b>, and enter this code:</p>
-<code>${c}</code><p>It works once and lasts a week. Don't have RockWizard yet? Ask whoever sent this.</p></main></body></html>`,
+main{max-width:420px;padding:28px}code{display:block;font-size:30px;letter-spacing:4px;margin:18px 0;color:#c4a7ff}p{color:#a9a5bd}</head>
+.go{display:block;text-align:center;padding:14px;border-radius:12px;background:linear-gradient(135deg,#7c5cff,#b14cff 55%,#ff4ca8);color:#fff;font-weight:700;text-decoration:none;margin:20px 0 8px}
+small{color:#a9a5bd}a{color:#c4a7ff}</style></head>
+<body><main><h1>Link up on RockWizard</h1><p>Someone wants to link their RockWizard with yours. Once you're linked, each of you sees the other's songs and card.</p>
+<a class="go" href="http://127.0.0.1:8765/#party?join=${c}">Open in my RockWizard</a>
+<small>Open this on the PC that runs your RockWizard, with RockWizard running. On a phone or another PC? In RockWizard go to <b>Backstage &rarr; People &rarr; Join someone's</b> and enter this code:</small>
+<code>${c}</code><p>It works once and lasts a week. No RockWizard yet? <a href="https://github.com/mastroja/rock-wizard">Get it here</a>.</p></main></body></html>`,
     { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
@@ -199,6 +221,7 @@ export default {
     const url = new URL(req.url), path = url.pathname.replace(/\/+$/, "") || "/", m = req.method;
     let g;
     try {
+      if (path === "/" && m === "GET" && (req.headers.get("accept") || "").includes("text/html")) return homePage();
       if (path === "/" || path === "/v1") return json({ name: "RockWizard hub", v: 1 });
       if ((g = /^\/i\/([A-Za-z0-9-]{1,20})$/.exec(path)) && m === "GET") return invitePage(g[1]);
       if (path === "/v1/me") {

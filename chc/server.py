@@ -2638,6 +2638,21 @@ def _hub_info(request: Request) -> dict:
                          "counts": {p: len(v.get(p) or []) for p in card.PARTS}} for k, v in st["pending"].items()]}
 
 
+def _hub_ensure_on() -> bool:
+    """Inviting or joining someone is a yes to the hub: turn it on if it's off (it sends your card).
+    True if it was off."""
+    if cfg.get("hub_on"):
+        return False
+    cfg["hub_on"] = True
+    save_config(cfg)
+    st = hub_sync()
+    if st["error"]:
+        cfg["hub_on"] = False
+        save_config(cfg)
+        raise HTTPException(502, st["error"])
+    return True
+
+
 def _hub_call(fn, *a):
     if not cfg.get("hub_on"):
         raise HTTPException(400, "Turn on the RockWizard hub first (Settings > You)")
@@ -2707,8 +2722,9 @@ async def hub_invite(request: Request):
         raise HTTPException(400, f"Nobody called {for_name} is here")
     if for_name and social.key_of(for_name) == social.key_of(owner_name()):
         raise HTTPException(400, "That's you")
+    turned_on = _hub_ensure_on()
     inv = _hub_call(hub.invite, for_name)
-    return inv | {"for": for_name}
+    return inv | {"for": for_name, "turned_on": turned_on}
 
 
 @app.delete("/api/hub/invite/{code}")
@@ -2720,22 +2736,37 @@ def hub_invite_cancel(code: str, request: Request):
 
 @app.post("/api/hub/join")
 async def hub_join(request: Request):
-    """Someone's invite code: {code} says whose RockWizard it is; {code, accept: true} joins it, so
-    they get your card from now on."""
+    """Someone's invite code: {code} says whose RockWizard it is; {code, accept: true, as: name}
+    links the two apps both ways. Their card goes to `as` here ("" = the person with their name, or
+    someone new); if that's unclear they wait in Backstage for "Who is this?" (needs_who)."""
     require_owner(request)
     b = await request.json()
-    if b.get("accept"):
-        hub_sync()  # they get the card as it is now
-        r = _hub_call(hub.accept, str(b.get("code") or ""))
-        return r | {"hub": _hub_info(request)}
-    return _hub_call(hub.preview, str(b.get("code") or ""))
+    turned_on = _hub_ensure_on()
+    if not b.get("accept"):
+        return _hub_call(hub.preview, str(b.get("code") or "")) | {"turned_on": turned_on}
+    hub_sync()  # they get our card as it is now
+    r = _hub_call(hub.accept, str(b.get("code") or ""))
+    out = {"host": r["host"], "name": r["host"].get("name", ""), "needs_who": False}
+    try:
+        gc, photo = guests.read(r["card"])
+        out["name"] = _attach(None, gc, photo, str(b.get("as") or ""), "hub")["name"]
+    except (ValueError, KeyError, HTTPException):
+        if isinstance(r.get("card"), dict) and r["card"].get("id"):
+            st = hub.state(); st["pending"][r["card"]["id"]] = r["card"]; hub.save_state(st)
+            out["needs_who"] = True
+    return out | {"hub": _hub_info(request)}
 
 
 @app.post("/api/hub/leave")
 async def hub_leave_host(request: Request):
-    """Stop being a guest on someone's RockWizard: {id} of theirs."""
+    """Unlink from someone's RockWizard: {id} of theirs. Both sides stop getting each other's card."""
     require_owner(request)
-    _hub_call(hub.leave_host, str((await request.json()).get("id") or ""))
+    pid = str((await request.json()).get("id") or "")
+    _hub_call(hub.leave_host, pid)
+    rec = guests.get(pid)
+    if rec and rec.get("via") == "hub":  # their card goes now, not at the next sync
+        guests.remove(pid)
+        social.claim_person(guests.here_name(rec), secrets.token_hex(16))
     return _hub_info(request)
 
 
