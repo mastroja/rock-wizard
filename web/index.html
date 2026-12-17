@@ -15,24 +15,7 @@
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <!-- brush ink for the Alex theme: a wobbly edge, and a few dry-brush gaps -->
-  <filter id="rw-ink" x="-3%" y="-14%" width="106%" height="128%" color-interpolation-filters="sRGB">
-    <feTurbulence type="fractalNoise" baseFrequency="0.035 0.12" numOctaves="2" seed="7" result="wob"/>
-    <feDisplacementMap in="SourceGraphic" in2="wob" scale="5" xChannelSelector="R" yChannelSelector="G" result="rough"/>
-    <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="2" seed="3" result="grain"/>
-    <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  9 0 0 0 -2.15" result="keep"/>
-    <feComposite in="rough" in2="keep" operator="in"/>
-  </filter>
-  <filter id="rw-ink-s" x="-3%" y="-14%" width="106%" height="128%" color-interpolation-filters="sRGB">
-    <feTurbulence type="fractalNoise" baseFrequency="0.05 0.16" numOctaves="2" seed="5" result="wob"/>
-    <feDisplacementMap in="SourceGraphic" in2="wob" scale="1.5" xChannelSelector="R" yChannelSelector="G" result="rough"/>
-    <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="9" result="grain"/>
-    <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  9 0 0 0 -1.6" result="keep"/>
-    <feComposite in="rough" in2="keep" operator="in"/>
-  </filter>
-</svg>
-
+  
   <div class="mobile-top">
     <div class="brand"><img src="/static/icon-192.png" alt=""><span class="brandtxt"><b>Rock<span>Wizard</span></b><small class="homebase"></small></span></div>
     <div class="mright"><span id="places-top"></span><span id="mpill" class="pill"><span class="dot"></span><span>…</span></span>
