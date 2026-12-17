@@ -1025,6 +1025,21 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
   border: 1px solid var(--border); background: rgba(var(--card-a-rgb), .8); color: var(--muted); }
 .mgear svg { width: 20px; height: 20px; }
 .mgear.on { color: var(--accent); border-color: var(--accent); }
+/* Places: home, and the RockWizards you're a guest on */
+#places-side { padding: 0 10px 14px; }
+.placesbtn { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13.5px;
+  border: 1px solid var(--border); background: rgba(var(--card-a-rgb), .8); color: var(--text); }
+.placesbtn:hover { border-color: var(--accent); }
+.pdot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint, #6b6f86); }
+.pdot.on { background: #35d08b; box-shadow: 0 0 0 3px rgba(53, 208, 139, .18); }
+.placesmenu { position: fixed; z-index: 60; width: 292px; max-width: calc(100vw - 16px); padding: 8px; border-radius: 14px; border: 1px solid var(--border);
+  background: var(--bg, #0c0d1a); box-shadow: 0 14px 40px rgba(0, 0, 0, .5); }
+.plrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 10px; border-radius: 10px; border: 0; background: none; color: var(--text);
+  text-align: left; font: inherit; cursor: pointer; }
+button.plrow:hover { background: rgba(var(--card-a-rgb), .9); }
+.plrow[data-off] { opacity: .6; }
+.plrow.here { cursor: default; }
+.plnote { padding: 8px 10px 4px; font-size: 12.5px; line-height: 1.4; }
 /* the Invite someone chooser */
 .inviteopt { display: grid; gap: 3px; width: 100%; text-align: left; margin-top: 10px; padding: 14px 16px; white-space: normal; height: auto; }
 .inviteopt span { color: var(--muted); font-size: 13px; font-weight: 400; }

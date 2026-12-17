@@ -7,6 +7,9 @@
 //
 // A card is only ever given to an app its owner accepted an invite from.
 
+import { Relay } from "./relay.js";
+export { Relay };
+
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 export async function idOf(secret) {
@@ -67,6 +70,11 @@ async function putMe(req, env) {
   return json(await meOf(env, id));
 }
 
+async function isAwake(env, id) {
+  try { return (await (await env.RELAY.get(env.RELAY.idFromName(id)).fetch("https://relay/status")).json()).awake === true; }
+  catch (e) { return false; }
+}
+
 async function meOf(env, id) {
   const p = await profileOf(env, id), t = now();
   const [guests, hosts, invites] = await Promise.all([
@@ -74,8 +82,9 @@ async function meOf(env, id) {
     env.DB.prepare("SELECT p.id, p.handle, p.name FROM guests g JOIN profiles p ON p.id = g.host WHERE g.guest = ? ORDER BY g.created").bind(id).all(),
     env.DB.prepare("SELECT code, created, expires FROM invites WHERE host = ? AND used_by IS NULL AND expires > ? ORDER BY created").bind(id, t).all(),
   ]);
-  return { id, handle: p.handle || "", name: p.name, card_updated: p.card_updated,
-           guests: guests.results.map(who), hosts: hosts.results.map(who), invites: invites.results };
+  const [awake, hostsAwake] = await Promise.all([isAwake(env, id), Promise.all(hosts.results.map((h) => isAwake(env, h.id)))]);
+  return { id, handle: p.handle || "", name: p.name, card_updated: p.card_updated, awake,
+           guests: guests.results.map(who), hosts: hosts.results.map((h, i) => ({ ...who(h), awake: hostsAwake[i] })), invites: invites.results };
 }
 
 async function setHandle(req, env) {
@@ -216,11 +225,94 @@ small{color:#a9a5bd}a{color:#c4a7ff}</style></head>
     { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
+// ---------- the relay: <handle>.rockwizard.org is handed to that handle's PC ----------
+// Which handle a host name is for, or null: "jacob.rockwizard.org" is "jacob"; the hub's own name and www aren't handles.
+function relayHandle(req, env, url) {
+  let host = url.hostname.toLowerCase();
+  if (env.RELAY_DEV && req.headers.get("x-relay-host")) host = req.headers.get("x-relay-host").toLowerCase();   // local testing only
+  const dom = String(env.RELAY_DOMAIN || "").toLowerCase();
+  if (!dom || !host.endsWith("." + dom)) return null;
+  const label = host.slice(0, -dom.length - 1);
+  return HANDLE.test(label) && !RESERVED.has(label) ? label : null;
+}
+
+function asleepPage(name, handle, seen) {
+  const ago = seen ? (() => { const m = Math.max(1, Math.round((Date.now() - seen) / 60000));
+    return m < 60 ? `${m} minute${m === 1 ? "" : "s"} ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`; })() : "";
+  return new Response(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(name)}'s RockWizard is asleep</title><style>body{font:16px/1.55 system-ui,sans-serif;background:#0d0b18;color:#e8e6f0;display:grid;place-items:center;min-height:100vh;margin:0}
+main{max-width:440px;padding:28px;text-align:center}h1{margin:8px 0}p{color:#a9a5bd}.z{font-size:44px}</style></head>
+<body><main><div class="z">&#128564;</div><h1>${esc(name)}'s RockWizard is asleep</h1>
+<p>@${esc(handle)}${ago ? ` was last awake ${ago}` : ""}. It wakes up when ${esc(name)}'s PC is on and RockWizard is running; try again then.</p>
+<p>Charts are made on each person's own PC, so there's nothing to see while it's off.</p></main></body></html>`,
+    { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
+
+const HOP = new Set(["host", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailer", "proxy-authorization", "proxy-authenticate",
+  "content-length", "cf-connecting-ip", "cf-ray", "cf-visitor", "cf-ipcountry", "cf-worker", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded"]);
+
+async function relayVisit(req, env, handle) {
+  const p = await env.DB.prepare("SELECT id, name, relay_seen FROM profiles WHERE handle = ?").bind(handle).first();
+  if (!p) return new Response(`<!DOCTYPE html><meta charset="utf-8"><title>RockWizard</title><body style="font:16px system-ui;background:#0d0b18;color:#e8e6f0;display:grid;place-items:center;min-height:100vh;margin:0"><p>Nobody on RockWizard is called @${esc(handle)}.</p>`,
+    { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
+  // the PC sees an ordinary request marked as having come through a tunnel (so it is never "local"), from this visitor's address
+  const stub = env.RELAY.get(env.RELAY.idFromName(p.id));
+  const vurl = new URL(req.url);
+  if (vurl.pathname === "/__visit" && req.method === "GET") {   // a guest's one-time link: sign them in, then go home
+    const r = await stub.fetch("https://relay/redeem?t=" + encodeURIComponent(vurl.searchParams.get("t") || ""));
+    if (!r.ok) return new Response(`<!DOCTYPE html><meta charset="utf-8"><title>RockWizard</title><body style="font:16px system-ui;background:#0d0b18;color:#e8e6f0;display:grid;place-items:center;min-height:100vh;margin:0"><p>That visit link has run out. Open ${esc(p.name)}'s RockWizard again from Places in your own app.</p>`,
+      { status: 410, headers: { "content-type": "text/html; charset=utf-8" } });
+    const { sid, maxAge } = await r.json();
+    return new Response(null, { status: 302, headers: { location: "/", "cache-control": "no-store",
+      "set-cookie": `rw_visit=${sid}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax` } });
+  }
+  const h = new Headers();
+  for (const [k, v] of req.headers) { const kk = k.toLowerCase(); if (!HOP.has(kk) && !kk.startsWith("x-rw-")) h.set(k, v); }
+  const sess = /(?:^|;\s*)rw_visit=([0-9a-f]{48})/.exec(req.headers.get("cookie") || "");
+  if (sess) h.set("x-rw-session", sess[1]);
+  h.set("x-forwarded-for", req.headers.get("cf-connecting-ip") || "0.0.0.0");
+  h.set("x-forwarded-proto", "https");
+  h.set("x-forwarded-host", req.headers.get("host") || "");
+  h.set("x-rockwizard-relay", handle);
+  const res = await stub.fetch(new Request(req.url, { method: req.method, headers: h, body: ["GET", "HEAD"].includes(req.method) ? null : req.body }));
+  if (res.status === 502 && res.headers.get("x-relay") === "asleep") {
+    const wantsPage = req.method === "GET" && (req.headers.get("accept") || "").includes("text/html");
+    return wantsPage ? asleepPage(p.name, handle, p.relay_seen)
+      : new Response(JSON.stringify({ error: `${p.name}'s RockWizard is asleep` }), { status: 503, headers: { "content-type": "application/json", "retry-after": "60" } });
+  }
+  return res;
+}
+
+// A guest's own app asks for a one-time link into a RockWizard they're a guest on (the Places menu).
+async function visitHost(req, env, hostId) {
+  const me = await callerId(req);
+  const row = await env.DB.prepare("SELECT p.handle AS handle, p.name AS name FROM guests g JOIN profiles p ON p.id = g.host WHERE g.host = ? AND g.guest = ?").bind(hostId, me).first();
+  if (!row) throw new HttpError(403, "You're not a guest there");
+  if (!row.handle) throw new HttpError(409, `${row.name} hasn't picked an @handle yet`);
+  const r = await env.RELAY.get(env.RELAY.idFromName(hostId)).fetch("https://relay/visit?guest=" + me);
+  if (r.status === 503) throw new HttpError(503, `${row.name}'s RockWizard is asleep`);
+  if (!r.ok) throw new HttpError(502, "The relay had a problem");
+  const { token } = await r.json();
+  return json({ url: `https://${row.handle}.${env.RELAY_DOMAIN}/__visit?t=${token}`, name: row.name, handle: row.handle });
+}
+
+async function relayConnect(req, env) {
+  if (req.headers.get("upgrade") !== "websocket") throw new HttpError(426, "This is a WebSocket address");
+  const id = await callerId(req);
+  await profileOf(env, id);
+  const h = new Headers(req.headers); h.set("x-profile", id);
+  return env.RELAY.get(env.RELAY.idFromName(id)).fetch(new Request("https://relay/connect", { headers: h }));
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.replace(/\/+$/, "") || "/", m = req.method;
     let g;
     try {
+      const rh = relayHandle(req, env, url);
+      if (rh) return await relayVisit(req, env, rh);
+      if (path === "/v1/relay") return await relayConnect(req, env);
+      if ((g = /^\/v1\/visit\/([0-9a-f]{32})$/.exec(path)) && m === "POST") return await visitHost(req, env, g[1]);
       if (path === "/" && m === "GET" && (req.headers.get("accept") || "").includes("text/html")) return homePage();
       if (path === "/" || path === "/v1") return json({ name: "RockWizard hub", v: 1 });
       if ((g = /^\/i\/([A-Za-z0-9-]{1,20})$/.exec(path)) && m === "GET") return invitePage(g[1]);

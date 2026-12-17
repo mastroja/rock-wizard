@@ -107,6 +107,16 @@ def me(cfg: dict) -> dict:
     return call(cfg, "GET", "/v1/me")
 
 
+def visit(cfg: dict, host_id: str) -> dict:
+    """A one-time link into a RockWizard this profile is a guest on ({url, name, handle})."""
+    return call(cfg, "POST", f"/v1/visit/{host_id}")
+
+
+def relay_domain(cfg: dict) -> str:
+    """The web domain people's RockWizards live under: <handle>.rockwizard.org."""
+    return (cfg.get("relay_domain") or "rockwizard.org").strip().lower()
+
+
 def claim(cfg: dict, handle: str) -> dict:
     return call(cfg, "PUT", "/v1/me/handle", {"handle": handle})
 

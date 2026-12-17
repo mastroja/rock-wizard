@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, rechart, review, samples, search, social, startup, suggest, tidy, version
+from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -400,6 +400,27 @@ def _track_device(request: Request) -> tuple[dict, str | None]:
         return d, did
 
 
+def _relay_guest(gid: str) -> dict | None:
+    """The device record for a guest who came in through the relay (a friend's powers, under the name
+    they go by here), or None if they aren't a guest of this app."""
+    rec = guests.get(gid) if gid else None
+    if not rec:
+        return None
+    now, key = time.time(), "hub-" + gid
+    with _devices_lock:
+        devs = devices()
+        d = devs.get(key)
+        if d is None:
+            d = devs[key] = {"name": guests.here_name(rec), "owner": False, "kind": "RockWizard", "first": now, "last": now}
+            save_config(cfg)
+        else:
+            d["name"] = guests.here_name(rec)
+            if now - d.get("last", 0) > 60:
+                d["last"] = now
+                save_config(cfg)
+    return d
+
+
 merge_devices()
 
 
@@ -412,8 +433,11 @@ _people = {"t": 0.0, "added": {}, "songs": [], "shelf": []}  # every song, and w
 @app.middleware("http")
 async def access(request: Request, call_next):
     local = is_local(request)
+    guest = None   # a guest of this RockWizard whom the hub vouched for, through the relay
+    if not local and request.client and request.client.host in ("127.0.0.1", "::1"):
+        guest = _relay_guest(relay.trusted_guest(request.headers))
     key = request.query_params.get("key") or request.cookies.get("rw_key")
-    if not local and key != cfg["pair_key"]:
+    if not local and guest is None and key != cfg["pair_key"]:
         if request.url.path.startswith("/api/"):
             return JSONResponse({"error": "This device isn't paired. Scan the invite code from RockWizard's Friends tab (Invite someone)."},
                                 status_code=401)
@@ -424,7 +448,9 @@ async def access(request: Request, call_next):
                             "<a href='http://localhost:8765'>localhost:8765</a> instead.</p></div>",
                             status_code=401)
     new_id = None
-    if not local:
+    if guest is not None:
+        request.state.device = guest
+    elif not local:
         request.state.device, new_id = _track_device(request)
     else:
         _seen["pc"] = time.time()
@@ -444,10 +470,12 @@ def _visiting(request: Request, name: str) -> dict | None:
     if not name or is_owner(request):
         return None
     key = social.key_of(name)
-    if not any(social.key_of(guests.here_name(g)) == key for g in guests.all_guests()):
+    rec = next((g for g in guests.all_guests() if social.key_of(guests.here_name(g)) == key), None)
+    if not rec:
         return None
-    host = owner_name()
-    return {"host": host, "theme": social.theme_of(host), "home": social.home_of(host) or f"{host}'s home base"}
+    host, mine = owner_name(), rec["card"].get("handle") or ""
+    return {"host": host, "theme": social.theme_of(host), "home": social.home_of(host) or f"{host}'s home base",
+            "back": f"https://{mine}.{hub.relay_domain(cfg)}" if mine else ""}
 
 
 @app.get("/api/me")
@@ -1599,7 +1627,9 @@ def pairing(request: Request):
     url = lambda ip: f"http://{ip}:{PORT}/?key={cfg['pair_key']}"
     codes = []
     public = (cfg.get("public_url") or "").rstrip("/")
-    if public:  # a web address of its own (a tunnel): one code that works anywhere
+    if not public and relay.status()["connected"]:  # the hub's relay: <handle>.rockwizard.org
+        public = f"https://{identity.get()['handle']}.{hub.relay_domain(cfg)}"
+    if public:  # a web address of its own (a tunnel or the relay): one code that works anywhere
         link = f"{public}/?key={cfg['pair_key']}"
         return {"urls": [link], "qr": qr(link), "public": public,
                 "codes": [{"kind": "public", "label": "Anywhere", "url": link, "qr": qr(link),
@@ -2675,6 +2705,58 @@ def _hub_call(fn, *a):
         raise HTTPException(e.status if e.status in (400, 404, 409, 413, 429) else 502, str(e))
 
 
+@app.get("/api/relay")
+def relay_info(request: Request):
+    require_owner(request)
+    handle = identity.get()["handle"]
+    return {"on": bool(cfg.get("relay_on")), "hub_on": bool(cfg.get("hub_on")), "handle": handle, **relay.status(),
+            "address": f"https://{handle}.{hub.relay_domain(cfg)}" if handle else ""}
+
+
+@app.post("/api/relay")
+async def relay_set(request: Request):
+    """Reach this RockWizard from anywhere at <handle>.rockwizard.org: this PC keeps a line open to the hub."""
+    require_owner(request)
+    on = bool((await request.json()).get("on"))
+    if on and not cfg.get("hub_on"):
+        raise HTTPException(400, "Turn on the RockWizard hub first (Me > Account)")
+    if on and not identity.get()["handle"]:
+        raise HTTPException(400, "Pick an @handle first (Me > Account)")
+    cfg["relay_on"] = on
+    save_config(cfg)
+    relay.poke()
+    return relay_info(request)
+
+
+_places = {"t": 0.0, "hosts": []}
+
+
+@app.get("/api/places")
+def places_list(request: Request):
+    """Home, and every RockWizard this profile is a guest on, with who's awake."""
+    require_owner(request)
+    if cfg.get("hub_on") and time.time() - _places["t"] > 15:
+        try:
+            _places.update(t=time.time(), hosts=hub.me(cfg).get("hosts", []))
+        except hub.HubError:
+            _places["t"] = time.time()
+            _places["hosts"] = hub.state().get("hosts", []) or _places["hosts"]
+    return {"hub_on": bool(cfg.get("hub_on")), "home": owner_name(),
+            "places": [{"id": h["id"], "name": h.get("name", ""), "handle": h.get("handle", ""), "awake": h.get("awake")}
+                       for h in _places["hosts"]]}
+
+
+@app.post("/api/places/visit")
+async def places_visit(request: Request):
+    """A one-time link into a friend's RockWizard (they must be awake and have an @handle)."""
+    require_owner(request)
+    hid = str((await request.json()).get("id") or "")
+    if not re.fullmatch(r"[0-9a-f]{32}", hid):
+        raise HTTPException(400, "Which RockWizard?")
+    r = _hub_call(hub.visit, hid)
+    return {"url": r["url"], "name": r.get("name", "")}
+
+
 @app.get("/api/hub")
 def hub_info(request: Request):
     require_owner(request)
@@ -3203,6 +3285,7 @@ def serve(host="0.0.0.0", port=PORT):
     _uvicorn = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
     threading.Thread(target=game_scores_watch, daemon=True).start()  # only in the real server, not on import
     threading.Thread(target=hub_loop, daemon=True).start()
+    relay.start(cfg, port)  # connects only when the owner turned the relay on
     _uvicorn.run()
 
 

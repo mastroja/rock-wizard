@@ -99,7 +99,7 @@ function applyTheme(theme, home) {
 // A guest who has a RockWizard of their own is in someone else's: the app wears the host's theme and home line
 const applyMyTheme = () => { const v = S.me.visiting; if (v) applyTheme(v.theme, v.home); else applyTheme(S.me.theme, homeText(S.me)); };
 const visitBanner = () => S.me.visiting ? `<div class="visitbar" role="status"><b>You're using ${esc(S.me.visiting.host)}'s RockWizard</b>
-  <span>This is their PC, their songs and their charts. Your own RockWizard is separate.</span></div>` : "";
+  <span>This is their PC, their songs and their charts. Your own RockWizard is separate.${S.me.visiting.back ? ` <a href="${esc(S.me.visiting.back)}">Back to mine</a>` : ""}</span></div>` : "";
 // the last theme straight away, so the app doesn't flash purple before /api/me answers
 try { applyTheme(localStorage.getItem("rw-theme") || "wizard", localStorage.getItem("rw-home") || ""); } catch (e) { /* private mode */ }
 const themeVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -1706,6 +1706,57 @@ function showMyCard(c) {
   };
 }
 
+// Reach your RockWizard from anywhere at <handle>.rockwizard.org, and let your guests visit it (chc/relay.py)
+function showMyRelay(r) {
+  const box = $("#myrelay"); if (!box) return;
+  if (!r.handle) { box.innerHTML = `<div class="faint">Claim an @handle to reach your RockWizard from anywhere and to let your guests visit it.</div>`; return; }
+  box.innerHTML = `<label class="item check" style="border:0;padding:4px 0"><input type="checkbox" id="relayon" ${r.on ? "checked" : ""}>
+      <div class="grow">Reach my RockWizard from anywhere<div class="faint">${esc(r.address.replace(/^https:\/\//, ""))}: your paired phones, and friends who are your guests, can open it whenever this PC is on. Nothing is kept on the hub.</div></div></label>
+    ${r.on ? `<div style="margin:2px 0 0 28px">${r.connected ? `<span class="chip green">Connected</span>` : r.error ? `<span class="chip red">${esc(r.error)}</span>` : `<span class="chip">Connecting&hellip;</span>`}</div>` : ""}`;
+  $("#relayon", box).onchange = async (e) => {
+    try { showMyRelay(await post("/api/relay", { on: e.target.checked })); setTimeout(() => api("/api/relay").then(showMyRelay).catch(() => {}), 2500); initPlaces(); }
+    catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
+  };
+}
+
+// Places: home, and every RockWizard you're a guest on, with who's awake (chc/relay.py, hub/src/relay.js)
+async function initPlaces() {
+  const slots = ["#places-side", "#places-top"].map((s) => $(s)).filter(Boolean);
+  if (!S.me.owner || S.me.visiting) { slots.forEach((el) => { el.innerHTML = ""; }); return; }
+  let pl; try { pl = await api("/api/places"); } catch (e) { return; }
+  S.places = pl;
+  const show = pl.hub_on && pl.places.length;
+  slots.forEach((el) => {
+    el.innerHTML = show ? `<button class="placesbtn" data-places aria-haspopup="true"><span class="pdot ${pl.places.some((p) => p.awake) ? "on" : ""}"></span>Places</button>` : "";
+    const b = $("[data-places]", el); if (b) b.onclick = (ev) => { ev.stopPropagation(); openPlaces(b); };
+  });
+}
+async function openPlaces(anchor) {
+  const open = $("#placesmenu"); if (open) { open.remove(); return; }
+  const m = document.createElement("div"); m.id = "placesmenu"; m.className = "placesmenu";
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.top = Math.round(r.bottom + 6) + "px"; m.style.left = Math.max(8, Math.min(Math.round(r.left), innerWidth - 300)) + "px";
+  const draw = (pl) => {
+    m.innerHTML = `<div class="plrow here"><span class="pdot on"></span><div class="grow"><b>Home</b><div class="faint">Your own RockWizard</div></div><span class="faint">You're here</span></div>
+      ${pl.places.map((p) => `<button class="plrow" data-plid="${esc(p.id)}" ${!p.handle || p.awake === false ? "data-off" : ""}><span class="pdot ${p.awake ? "on" : ""}"></span>
+        <div class="grow"><b>${esc(p.name)}</b><div class="faint">${!p.handle ? "No @handle yet" : p.awake ? "@" + esc(p.handle) : "Asleep: their PC is off"}</div></div></button>`).join("")}
+      <div class="faint plnote">You're a guest at these: you can queue songs, heart and join their bands, and nothing you do there touches your own RockWizard.</div>`;
+    $$("[data-plid]", m).forEach((b) => b.onclick = async () => {
+      if (b.hasAttribute("data-off")) { toast(b.querySelector(".faint").textContent); return; }
+      b.disabled = true;
+      try {
+        const v = await post("/api/places/visit", { id: b.dataset.plid });
+        m.remove();
+        if (!window.open(v.url, "_blank", "noopener")) location.href = v.url;
+      } catch (e) { toast(e.message); b.disabled = false; }
+    });
+  };
+  draw(S.places || { places: [] });
+  api("/api/places").then((pl) => { S.places = pl; if (document.body.contains(m)) draw(pl); }).catch(() => {});
+  setTimeout(() => document.addEventListener("click", function off(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("click", off); } }), 0);
+}
+
 // The hub (chc/hub.py): your card and @handle online, so friends with RockWizard can add you by invite.
 function showMyHub(h) {
   const box = $("#myhub"); if (!box) return;
@@ -1727,6 +1778,7 @@ function showMyHub(h) {
     <div class="row" style="gap:8px;margin-top:10px"><input id="hubhandle" class="grow" maxlength="31" placeholder="@yourname" value="${h.handle ? "@" + esc(h.handle) : ""}">
       <button class="btn" id="hubclaim">${h.handle ? "Change" : "Claim"}</button></div>
     <div class="faint" style="margin-top:4px">Your @handle: how friends know it's you. 3 to 30 letters, numbers or _.</div>
+    <div id="myrelay" style="margin-top:14px"></div>
     ${h.hosts.length ? `<label class="field" style="margin-top:12px">Linked with</label>${h.hosts.map((x) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b>${x.handle ? ` <span class="faint">@${esc(x.handle)}</span>` : ""}<div class="faint">You each get the other's card</div></div>
       <button class="btn small" data-hubleave="${esc(x.id)}" data-hubname="${esc(x.name)}">Unlink</button></div>`).join("")}` : ""}
     ${h.invites.length ? `<label class="field" style="margin-top:12px">Invites waiting</label>${h.invites.map((x) => `<div class="item"><div class="grow"><b style="letter-spacing:2px">${esc(x.code)}</b>${x.for ? ` <span class="faint">for ${esc(x.for)}</span>` : ""}<div class="faint">Until ${esc(new Date(x.expires * 1000).toLocaleDateString())}</div></div>
@@ -1735,6 +1787,7 @@ function showMyHub(h) {
       <div class="row wrap" style="gap:8px;margin-top:8px"><button class="btn small" id="huboff">Stop syncing</button><button class="btn small danger" id="hubremove">Remove me from the hub</button></div>
       <div class="faint" style="margin-top:6px">Stop syncing leaves your last card there. Remove takes your card and @handle off the hub, and ends every guest link both ways.</div></details>`;
   const again = (p) => p.then(showMyHub).catch((e) => toast(e.message));
+  api("/api/relay").then(showMyRelay).catch(() => {});
   $("#hubsync", box).onclick = () => again(post("/api/hub/sync", {}));
   $("#hubclaim", box).onclick = () => again(post("/api/hub/handle", { handle: $("#hubhandle", box).value }).then((r) => { toast(r.handle ? `You're @${r.handle}` : "Handle removed"); return r; }));
   $("#huboff", box).onclick = () => again(post("/api/hub", { on: false }));
@@ -1811,6 +1864,7 @@ function joinSomeone(code = "") {
       close();
       await loadPeople();
       toast(r.needs_who ? `Linked. Pick who ${r.host.name} is in Friends > People` : `You're linked with ${r.name}`);
+      initPlaces();
       if (view() === "party") render();
     } catch (e) { toast(e.message); }
     finally { busy = false; go.disabled = false; }
@@ -4294,6 +4348,7 @@ async function askName(again = false) {
   try { S.settings = await api("/api/settings"); S.me = await api("/api/me"); } catch (e) { $("#main").innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
   if (!S.me.owner && !S.me.name) await askName();
   applyMyTheme();
+  initPlaces();
   loadPeople().then(() => { if (["queue", "staging", "live"].includes(view())) render(); });  // names get their colours
   loadHearts();
   renderNav(); render(); refresh();
