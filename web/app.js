@@ -1914,7 +1914,7 @@ function setupHTML(st) {
     ${extra(synced, "Steam Deck", `Share the Live folder with ${ext("https://syncthing.net", "Syncthing")}; new songs land on the Deck.`, go("games", "Set up"))}
     ${extra(false, "Friends' RockWizards", "Turn on the hub, claim an @handle, then invite them.", `<span id="setuphub"><button class="btn small" data-setupme="account">Set up</button></span>`)}
     <details class="show-how" style="margin-top:16px"><summary>Setting up RockWizard on another PC?</summary>
-      <div class="muted">It needs Windows and an NVIDIA graphics card. Download it from ${ext("https://github.com/mastroja/rock-wizard", "GitHub")}, run <b>setup.bat</b> once, then <b>run_app.bat</b>. The trained models aren't on GitHub yet: copy the <b>models</b> folder from this PC. A one-click installer is coming.</div></details>`;
+      <div class="muted">Download <b>RockWizard-Setup</b> from ${ext("https://github.com/mastroja/rock-wizard/releases/latest", "the latest release")} and run it. It asks which game you play, then fetches Python, PyTorch and the models (about 8 GB) and finds your game. It needs Windows 10 or 11 and, to chart quickly, an NVIDIA graphics card. If Windows warns about an unknown publisher, choose More info, then Run anyway.</div></details>`;
 }
 
 async function renderSettings() {
