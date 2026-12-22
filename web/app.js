@@ -2201,7 +2201,7 @@ async function renderSettings() {
   { const u = await loadUpdate(); if (u) { $("#phone").insertAdjacentHTML("beforebegin", updateCardHTML(u)); wireUpdateCard(); } }
   const p = await api("/api/pairing"), unnamed = devs.filter((d) => !d.name);
   $("#phone").innerHTML = `<h2>Phones</h2>
-    <p style="margin-top:0">To bring a phone in, scan a code with its camera. <button class="btn small primary" id="phoneinvite" style="margin-left:4px">Show the pairing code</button><br><span class="faint">The same code is under Friends &rarr; People &rarr; Invite someone.</span> ${p.public ? `RockWizard is online at <b>${esc(p.public.replace(/^https?:\/\//, ""))}</b>, so the code works anywhere.` : "At home this works over Wi-Fi; away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both."}</p>
+    <p style="margin-top:0">To bring a phone in, scan a code with its camera. <button class="btn small primary" id="phoneinvite" style="margin-left:4px">Show the pairing code</button><br><span class="faint">The same code is under Friends &rarr; People &rarr; Invite someone.</span> ${p.public ? `RockWizard is online at <b>${esc(p.public.replace(/^https?:\/\//, ""))}</b>, so the code works anywhere.` : "At home this works over Wi-Fi. To use it away from home too, switch on <b>Reach my RockWizard from anywhere</b> in Me &rarr; Account."}</p>
     ${p.urls.length ? "" : `<p class="faint">No network address found for this PC right now.</p>`}
     <p class="faint">${plural(devs.length, "phone")} paired. Each one is on its person's page in Friends &rarr; People, with Forget there.</p>
     ${unnamed.length ? `<label class="field">Not named yet</label>${unnamed.map((d) => `<div class="item"><div class="grow"><b>${esc(d.kind)}</b><div class="faint">last seen ${since(d.last)}</div></div>
@@ -3805,7 +3805,7 @@ async function phoneInvite() {
         <div class="qr" data-i="${i}">${c.qr}</div><b>${esc(c.label)}</b>
         <p class="faint" style="margin:4px 0 10px">${esc(c.hint)}</p>
         <button class="btn primary small showbig" data-i="${i}">Show it big</button></div>`).join("")}</div>
-      ${codes.some((c) => c.kind !== "wifi") ? "" : `<p class="faint">To join from away from home, install <b>Tailscale</b> (free) on this PC and the phone and sign in to both.</p>`}`
+      ${codes.some((c) => c.kind !== "wifi") ? "" : `<p class="faint">This code works on your home Wi-Fi. To join from away from home, switch on <b>Reach my RockWizard from anywhere</b> in Me &rarr; Account.</p>`}`
       : `<p class="muted">No network address found for this PC, so there's no code to show.</p>`}
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" data-close>Done</button></div>`);
   wireInvite(m);
