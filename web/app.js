@@ -86,6 +86,7 @@ const THEMES = [
   ["hellfire", "Hellfire", "Rip and tear orange", "Games and monsters"],
   ["pocket", "Pocket", "Four shades of handheld green", "Games and monsters"],
   ["alex", "Alex", "Godzilla Minus One: paper, brush ink, one red seal", "Games and monsters"],
+  ["jordan", "Jordan", "Doodle cats on cream paper, with attitude", "Cats"],
 ];
 const themeName = (t) => (THEMES.find((x) => x[0] === t) || THEMES[0])[1];
 const homeText = (me) => me && (me.home || ((me.who || me.name) ? `${me.who || me.name}'s home base` : ""));

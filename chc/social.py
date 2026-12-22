@@ -100,7 +100,7 @@ def color_of(name: str) -> str:
 
 # A person's look for the whole app (their "home base"), and the line under the logo that says whose it is.
 THEMES = ("wizard", "ampstack", "punkzine", "sunsetstrip", "flannel", "blackened",
-          "vault", "kaiju", "outrun", "hellfire", "pocket", "alex")
+          "vault", "kaiju", "outrun", "hellfire", "pocket", "alex", "jordan")
 
 
 def theme_of(name: str) -> str:

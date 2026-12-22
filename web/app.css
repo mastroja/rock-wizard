@@ -140,6 +140,18 @@
   --display: "Minus One Brush", Impact, "Haettenschwe", "Arial Narrow", sans-serif; --radius: 6px;
   color-scheme: light;
 }
+[data-theme="jordan"] {  /* doodle cats on cream paper, ink outlines, tabby orange */
+  --bg: #f5efe3; --bg2: #eee6d6; --surface: #fcf9f2; --surface2: #f1e9d9; --border: #d9cdb6;
+  --text: #2b2622; --muted: #6b6159; --faint: #9a8f82;
+  --accent: #e8792b; --accent-rgb: 232, 121, 43; --accent2: #f59a4d; --accent-hi: #a8480f;
+  --g1: #ffb15c; --g2: #f4852f; --g3: #d9602a; --g2-rgb: 244, 133, 47; --g3-rgb: 217, 96, 42; --glow3-rgb: 120, 190, 170;
+  --on-accent: #2b1608; --side-rgb: 240, 232, 216; --card-a-rgb: 254, 252, 247; --card-b-rgb: 248, 243, 233; --shade-rgb: 43, 38, 34;
+  --btn-hover-bg: #efe5d2; --btn-hover-border: #8a7b66; --dash: #c4b497;
+  --good: #3f8f5a; --warn: #a86400; --bad: #c0392b;
+  --shadow: 3px 3px 0 rgba(43, 38, 34, .88);
+  --display: "Ink Free", "Marker Felt", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive; --radius: 16px;
+  color-scheme: light;
+}
 /* the gradient is built from each theme's own colours (a var() in a variable is worked out where it's declared) */
 [data-theme] { --grad: linear-gradient(135deg, var(--g1) 0%, var(--g2) 55%, var(--g3) 100%); }
 /* each theme's own touch behind everything */
@@ -186,10 +198,56 @@ html[data-theme="alex"] .side { border-right: 4px double rgba(21, 23, 27, .55); 
 html[data-theme="alex"] .mobile-top { border-bottom: 3px double rgba(21, 23, 27, .5); }
 html[data-theme="alex"] .card, html[data-theme="alex"] .drop { border-color: rgba(21, 23, 27, .22); }
 /* things that were tuned for a dark page */
-html[data-theme="alex"] .result:hover, html[data-theme="alex"] .handover { background: rgba(21, 23, 27, .05); }
-html[data-theme="alex"] .swatch.on { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--text); }
-html[data-theme="alex"] .logoopt.on, html[data-theme="alex"] .avopt.on { border-color: var(--text); }
-html[data-theme="alex"] .pstyle span { border-color: rgba(21, 23, 27, .3); }
+html:is([data-theme="alex"], [data-theme="jordan"]) :is(.result:hover, .handover) { background: rgba(21, 23, 27, .05); }
+html:is([data-theme="alex"], [data-theme="jordan"]) .swatch.on { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--text); }
+html:is([data-theme="alex"], [data-theme="jordan"]) :is(.logoopt.on, .avopt.on) { border-color: var(--text); }
+html:is([data-theme="alex"], [data-theme="jordan"]) .pstyle span { border-color: rgba(21, 23, 27, .3); }
+
+/* ---------- Jordan: cats ---------- */
+html[data-theme="jordan"] body { font-synthesis: none; }
+html[data-theme="jordan"] ::selection { background: #f4a55e; color: #2b2622; }
+/* warm peach top right, mint bottom left, over the cream */
+html[data-theme="jordan"] body::before {
+  background: radial-gradient(52% 40% at 92% 2%, rgba(250, 178, 120, .5), transparent 72%),
+              radial-gradient(46% 36% at 4% 98%, rgba(140, 200, 182, .4), transparent 72%),
+              radial-gradient(40% 30% at 50% 50%, rgba(255, 255, 255, .35), transparent 75%); }
+/* paw prints on the paper, and a row of cats along the bottom edge */
+html[data-theme="jordan"] body::after {
+  background: url("/static/img/jordan-cats.svg?v=1") center bottom / auto 150px repeat-x,
+              url("/static/img/jordan-paws.svg?v=1") 0 0 / 240px 240px; }
+/* marker headings with a wavy orange underline */
+html[data-theme="jordan"] h1, html[data-theme="jordan"] h2 { font-weight: 400; letter-spacing: 0; }
+html[data-theme="jordan"] h1 { font-size: 38px; line-height: 1.05; }
+html[data-theme="jordan"] :is(h1, h2, .brandtxt b) { -webkit-text-stroke: .7px currentColor; }
+/* near-solid paper cards, so the cats and paws behind don't show through the text */
+html[data-theme="jordan"] .card { background: linear-gradient(180deg, rgba(var(--card-a-rgb), .96), rgba(var(--card-b-rgb), .96)); }
+html[data-theme="jordan"] h1::after { width: 64px; height: 9px; border-radius: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 9'%3E%3Cpath d='M3 5 Q11 -1 19 5 T35 5 T51 5 T62 4' fill='none' stroke='%23e8792b' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / 100% 100%; }
+html[data-theme="jordan"] .brandtxt b { font-family: var(--display); font-weight: 400; font-size: 1.15em; letter-spacing: 0; }
+/* a cat sits on every page title (the actions make room for it) */
+html[data-theme="jordan"] .top { position: relative; padding-right: 108px; }
+html[data-theme="jordan"] .top::after { content: ""; position: absolute; right: 0; bottom: -20px; width: 100px; height: 100px; pointer-events: none;
+  background: url("/static/img/jordan-cat.svg?v=1") center bottom / contain no-repeat; }
+/* and three more sit on the status pills in the sidebar */
+html[data-theme="jordan"] .pill-stack::before { content: ""; display: block; height: 62px; margin-bottom: -6px; pointer-events: none;
+  background: url("/static/img/jordan-trio.svg?v=1") center bottom / contain no-repeat; }
+/* sticker look: ink outlines and hard shadows */
+html[data-theme="jordan"] .card, html[data-theme="jordan"] .drop { border: 2px solid var(--text); }
+html[data-theme="jordan"] .btn { border: 2px solid var(--text); box-shadow: 2px 2px 0 var(--text); }
+html[data-theme="jordan"] .btn:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--text); }
+html[data-theme="jordan"] .btn:active { transform: translate(1px, 1px); box-shadow: 0 0 0 var(--text); }
+html[data-theme="jordan"] .btn.primary { border: 2px solid var(--text); box-shadow: 2px 2px 0 var(--text); }
+html[data-theme="jordan"] .btn.primary:hover { filter: none; box-shadow: 3px 3px 0 var(--text); }
+html[data-theme="jordan"] .tabs { border: 2px solid var(--text); }
+html[data-theme="jordan"] .side { border-right: 2px solid var(--text); }
+html[data-theme="jordan"] .mobile-top { border-bottom: 2px solid var(--text); }
+@media (max-width: 760px) {
+  html[data-theme="jordan"] body::after { background-position: center calc(100% - 60px), 0 0; background-size: auto 110px, 240px 240px; }
+}
+@media (max-width: 560px) {
+  html[data-theme="jordan"] .top { padding-right: 72px; }
+  html[data-theme="jordan"] .top::after { width: 70px; height: 70px; bottom: -14px; }
+  html[data-theme="jordan"] h1 { font-size: 32px; }
+}
 
 /* a part of the page that wears someone else's theme (their profile card, a picker tile) */
 .themed { color: var(--text); font-family: var(--font); }
