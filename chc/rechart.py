@@ -595,6 +595,8 @@ def _generated(inst, wav, tm, style="normal"):
         timed, feats = ml.fretted_notes(inst, x, sr, with_features=True, style=style if inst == "guitar" else "normal")
         fn = chart.guitar_notes
     timed = structure.make_consistent(inst, timed, feats, tm)
+    if inst == "guitar":
+        timed = ml.drop_silent(timed, x, sr)
     tm.snap = True
     tm.fit_grid([n[0] for n in timed])
     return timed, chart.by_difficulty(timed, tm, fn, inst)

@@ -211,6 +211,15 @@ def heard_frames(wave: np.ndarray, sr: int, n: int) -> np.ndarray:
     return count[hi] > count[lo]
 
 
+def drop_silent(notes: list, wave: np.ndarray, sr: int) -> list:
+    """The notes the stem makes a sound at. For after charting repeats alike (chc.structure), which
+    can copy a note from one time through a riff into another where the guitar has stopped."""
+    if not notes:
+        return notes
+    heard = heard_frames(wave, sr, int(max(n[0] for n in notes) * features.FPS) + 2)
+    return [n for n in notes if heard[int(round(n[0] * features.FPS))]]
+
+
 def fretted_notes(kind: str, wave: np.ndarray, sr: int, with_features=False, style: str = "normal",
                   sensitivity: float = 1.0):
     """Guitar/bass -> [(time_s, (lanes...), sustain_s, hammer_on or None, confidence)]

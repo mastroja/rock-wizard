@@ -189,6 +189,8 @@ def chart_stems(guitar_wav: Path, bass_wav: Path, drums_wav: Path, mix_wav: Path
         parts = {"guitar": gtimed, "bass": btimed, "drums": drum_timed}
         for k, f in feats.items():
             parts[k] = structure.make_consistent(k, parts[k], f, beatmap)
+            if k == "guitar":
+                parts[k] = ml.drop_silent(parts[k], other_x, sr)
         gtimed, btimed, drum_timed = parts["guitar"], parts["bass"], parts["drums"]
     else:
         # No tracked beats: only snap to a fixed grid when the song really sits on one;
