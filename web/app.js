@@ -496,7 +496,7 @@ async function refresh() {
     // new songs are announced from the activity log (socialTick), to whoever added them
     const finished = jobs.filter((j) => !["convert", "spots"].includes(j.kind) && j.status === "done" && ["running", "queued"].includes(was[j.id]));
     if (finished.length) { confetti(); toast(`${finished[0].title} is ready to check`); }
-    S.jobs = jobs; S.status = status;
+    S.jobs = jobs; S.status = status; S.jobsAt = Date.now();
     renderNav(); statusPills();
     if (view() === "queue" && before !== sig(jobs)) renderQueue();
     socialTick(status);
@@ -706,7 +706,7 @@ async function doSearch() {
     const d = r.details, song = d || r.song || {};
     out.innerHTML = `
       ${song.title ? `<div class="result songcard">${artHTML(song)}<div class="grow"><div class="ellipsis"><b>${esc(song.title)}</b></div>
-        <div class="muted ellipsis">${esc([song.artist, d && d.album, d && d.year, d && d.genre].filter(Boolean).join(" · "))}</div>
+        <div class="muted ellipsis" id="songline">${esc([song.artist, d && d.album, d && d.year, d && d.genre].filter(Boolean).join(" · "))}</div>
         <div class="faint" id="clipnote">Finding a clip…</div></div></div>` : ""}
       ${r.errors.length ? `<p class="chip yellow">${esc(r.errors.join("; "))}</p>` : ""}
       ${r.have && r.have.length ? `<div class="havebox"><b>You already have this</b>${haveLines(r.have).map((l) => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
@@ -724,6 +724,11 @@ async function doSearch() {
           <div class="grow"><div class="ellipsis"><b>${esc(v.title)}</b></div>
             <div class="faint">${esc(v.channel)} · ${mmss(v.seconds)} ${v.best ? `<span class="chip green">Best match</span>` : ""}</div></div>
           <button class="btn primary small" data-video="${i}">Chart this</button></div>`).join("") || `<p class="faint">No videos found.</p>`}`;
+    // album, year and genre take a few seconds (MusicBrainz): the results don't wait for them
+    const line = $("#songline", out);
+    if (!d && song.title && song.artist) api("/api/search/details?" + qs({ artist: song.artist, title: song.title })).then(({ details: x }) => {
+      if (x && line.isConnected) line.textContent = [song.artist, x.album, x.year, x.genre].filter(Boolean).join(" · ");
+    }).catch(() => {});
     if (song.title) fillSample($(".songcard .art", out), song.artist || "", song.title).then((ok) => {
       const note = $("#clipnote", out);
       if (note) note.textContent = ok ? "Tap the cover for a 30-second clip, to check it's the right song." : "No clip found for this one.";
@@ -781,6 +786,19 @@ async function pickBatch() {
 const STATUS_CHIP = { queued: ["", "Waiting"], running: ["accent", "Working"], done: ["green", "Done"], failed: ["red", "Failed"], cancelled: ["", "Cancelled"] };
 const VERDICT = { green: ["green", "Looks good"], yellow: ["yellow", "Check flagged spots"], red: ["red", "Has problems"] };
 
+// the line under a job's progress bar. The server says how long it expects (chc.eta); the page counts
+// down from there between polls
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const roughly = (s) => (s < 50 ? "under a minute" : `about ${Math.round(s / 60)} min`);
+function etaText(j) {
+  if (!j || j.left === undefined) return "";
+  const since = (Date.now() - (S.jobsAt || Date.now())) / 1000;
+  if (j.status === "queued") return `${j.wait > 5 ? `Starts in ${roughly(j.wait - since)} · ` : ""}takes ${roughly(j.left)}`;
+  const left = j.left - since;
+  return `${left > 4 ? `About ${clock(left)} left` : "Almost done"} · ${clock(j.elapsed + since)} so far`;
+}
+setInterval(() => $$("[data-eta]").forEach((el) => { el.textContent = etaText(S.jobs.find((j) => j.id === el.dataset.eta)); }), 1000);
+
 const barAt = {};  // where each job's progress bar stood at the last draw
 function renderQueue() {
   const jobs = S.jobs;
@@ -793,7 +811,7 @@ function renderQueue() {
         <div class="row spread"><div class="grow"><b class="ellipsis" style="display:block">${esc(j.title)}</b>
           <div class="faint">${{ update: "Updating chart · ", rechart: "Recharting · ", spots: "Finding check spots · ", fill: "Filling a gap · " }[j.kind] || ""}${esc(step)}${j.note ? ` · ${esc(j.note)}` : ""}${j.by ? ` · from ${esc(j.by)}` : ""}</div></div>
           <span class="chip ${cc}">${ct}</span></div>
-        ${j.status === "running" || j.status === "queued" ? `<div class="bar" style="margin-top:12px"><i data-bar="${j.id}" data-to="${Math.round(j.progress * 100)}" style="width:${barAt[j.id] ?? 0}%"></i></div>` : ""}
+        ${j.status === "running" || j.status === "queued" ? `<div class="bar" style="margin-top:12px"><i data-bar="${j.id}" data-to="${Math.round(j.progress * 100)}" style="width:${barAt[j.id] ?? 0}%"></i></div><div class="faint" data-eta="${j.id}" style="margin-top:6px;font-variant-numeric:tabular-nums">${etaText(j)}</div>` : ""}
         <div class="row" style="margin-top:12px">
           ${v ? `<span class="chip ${v[0]}">${v[1]}</span>` : ""}
           ${j.status === "queued" ? `<button class="vote${(j.votes || []).includes(S.me.who) ? " on" : ""}" data-vote="${j.id}" title="${esc((j.votes || []).join(", ") || "Vote to chart this one sooner")}">&#9650; <b>${(j.votes || []).length}</b></button>` : ""}<span class="grow"></span>

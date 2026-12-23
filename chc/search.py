@@ -313,13 +313,15 @@ def _find_words(phrase: list, text: list) -> set | None:
     return used
 
 
-def identify(text: str, seconds: float = 0.0, guess: bool = False) -> tuple[str, str] | None:
+def identify(text: str, seconds: float = 0.0, guess: bool = False,
+             length: list | None = None) -> tuple[str, str] | None:
     """(artist, title) of the song a loose name means: 'them changes thundercat', 'Zombie - The
     Cranberries lyrics', 'Nickleback Rockstar'. Asks Apple's iTunes catalogue, which takes words
     in any order and lists well-known songs first, and accepts a song only when its title and
     artist are both in the text with next to nothing left over.
     A text that is a title and nothing else could be anyone's song: it is accepted only when the
-    song's length matches `seconds`, or when `guess` asks for the best-known song of that name."""
+    song's length matches `seconds`, or when `guess` asks for the best-known song of that name.
+    `length`, a list, gets the song's length in seconds when Apple gives one."""
     plain = re.sub(r"[\(\[].*?[\)\]]", " ", _straight(text))
     words = normalize(plain).split()
     if not words:
@@ -333,7 +335,10 @@ def identify(text: str, seconds: float = 0.0, guess: bool = False) -> tuple[str,
         if not name or not by or at is None:
             continue
         rest = [w for i, w in enumerate(words) if i not in at]
-        by_at = _find_words(normalize(lead_artist(by)).split(), rest)
+        band = normalize(lead_artist(by)).split()
+        by_at = _find_words(band, rest)
+        if by_at is None and len(band) > 1 and band[0] == "the":  # people leave a band's 'The' off
+            by_at = _find_words(band[1:], rest)
         if by_at is not None:
             others = set(normalize(by).split()) | NOISE
             both.append((sum(1 for i, w in enumerate(rest) if i not in by_at and w not in others), n, by, name))
@@ -347,6 +352,11 @@ def identify(text: str, seconds: float = 0.0, guess: bool = False) -> tuple[str,
         _, by, name = min(alone)
     else:
         return None
+    if length is not None:
+        ms = next((it.get("trackTimeMillis") for it in items
+                   if it.get("artistName") == by and it.get("trackName") == name), 0)
+        if ms:
+            length.append(ms / 1000.0)
     if "(" not in text and "[" not in text:
         name = re.sub(r"(\s*[\(\[][^\)\]]*[\)\]])+\s*$", "", name) or name  # 'Song (feat. X) [Remastered]'
     return _straight(by), _straight(name)

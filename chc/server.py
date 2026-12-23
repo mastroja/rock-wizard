@@ -21,6 +21,7 @@ import traceback
 import uuid
 import xml.etree.ElementTree as ET
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -28,7 +29,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, updater, version
+from . import audio, card, eta, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, updater, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -105,6 +106,13 @@ class Job:
     who: str = ""             # the name of whoever added it, the owner included (activity feed)
     votes: list = field(default_factory=list)  # names of the people who want it sooner
     note: str = ""            # something to show under it ("no drums")
+    started: float = 0.0
+    marks: list = field(default_factory=list)  # (step, when it began), for the time left (chc.eta)
+
+    def __setattr__(self, name, value):
+        if name == "step" and value >= 0 and value != self.step:
+            self.marks.append((value, time.time()))
+        object.__setattr__(self, name, value)
 
 
 jobs: dict[str, Job] = {}
@@ -128,6 +136,15 @@ def add_job(kind, label, steps, by="", who="", **args) -> Job:
 def public(j: Job) -> dict:
     d = asdict(j)
     d.pop("args")
+    d.pop("marks")
+    if j.status == "running":
+        d["elapsed"], d["left"] = time.time() - j.started, eta.left(j)
+    elif j.status == "queued":
+        running = [x for x in list(jobs.values()) if x.status == "running"]
+        ahead = sorted((x for x in list(jobs.values()) if x.status == "queued"), key=_turn)
+        ahead = ahead[:next((n for n, x in enumerate(ahead) if x.id == j.id), 0)]
+        d["wait"] = sum(eta.left(x) for x in running) + sum(eta.total(x) for x in ahead)
+        d["left"] = eta.total(j)
     return d
 
 
@@ -208,7 +225,11 @@ def run_rechart(j: Job, stop: threading.Event):
 def next_job() -> Job | None:
     """The waiting job to run now: the one most people voted for, then the oldest."""
     waiting = [j for j in jobs.values() if j.status == "queued"]
-    return min(waiting, key=lambda j: (-len(j.votes), j.created)) if waiting else None
+    return min(waiting, key=_turn) if waiting else None
+
+
+def _turn(j: Job):
+    return -len(j.votes), j.created
 
 
 def worker():
@@ -218,10 +239,12 @@ def worker():
         if j is None:
             continue
         jid = j.id
+        j.started = time.time()
         j.status = "running"
         try:
             {"convert": run_convert, "update": run_update, "rechart": run_rechart, "spots": run_spots, "fill": run_fill}[j.kind](j, stops[jid])
             j.status, j.progress, j.step = "done", 1.0, len(j.steps)
+            eta.record(j)
             if j.kind == "convert":
                 _people["t"] = 0
                 social.log("ready", j.who, f"has a song ready: {j.title}", title=j.title,
@@ -911,26 +934,46 @@ def video_sample(url: str, request: Request):
 @app.get("/api/search")
 def do_search(q: str):
     out = {"charts": [], "details": None, "videos": [], "errors": []}
-    # first of all which song is meant: 'song - artist', 'artist song' and a title alone all work
-    artist, title, d = search.resolve(*search.parse_query(q), guess=True)
+    # first of all which song is meant: 'song - artist', 'artist song' and a title alone all work.
+    # Apple's catalogue answers that in a fraction of a second. MusicBrainz needs several seconds
+    # (one request a second), so it is only waited for when Apple doesn't know the song
+    asked, length, d = search.parse_query(q), [], None
+    try:
+        found = search.identify(" ".join(asked), guess=True, length=length)
+    except Exception:
+        found = None
+    if found:
+        artist, title = found
+    else:
+        artist, title, d = search.resolve(*asked, guess=True)
     out["song"] = {"artist": artist, "title": title}
     out["have"] = already_have(artist, title)
-    try:
-        out["charts"] = [asdict(c) | {"download_url": c.download_url} for c in search.community_charts(artist, title)]
-    except Exception as e:
-        out["errors"].append(f"chart search ({e.__class__.__name__})")
     if d:
         out["details"] = asdict(d)
+    seconds = d.seconds if d else length[0] if length else 0.0
+    with ThreadPoolExecutor(2) as pool:  # the two searches don't wait for each other
+        charts = pool.submit(search.community_charts, artist, title)
+        videos = pool.submit(search.youtube_search, artist, title, expect_seconds=seconds)
     try:
-        vids = search.youtube_search(artist, title, expect_seconds=d.seconds if d else 0)
-        for v in vids:
+        out["charts"] = [asdict(c) | {"download_url": c.download_url} for c in charts.result()]
+    except Exception as e:
+        out["errors"].append(f"chart search ({e.__class__.__name__})")
+    try:
+        for v in videos.result():
             va, vt = search.names_from_video(v.title, v.channel)
-            if search.is_song(v.title, v.channel, artist, title) or (d and search.similar(d.title, vt) >= 0.8):
+            if search.is_song(v.title, v.channel, artist, title) or ((found or d) and search.similar(title, vt) >= 0.8):
                 va, vt = artist, title  # the song searched for, whatever way round the video names it
             out["videos"].append(asdict(v) | {"artist": va or artist, "song": vt or title})
     except Exception as e:
         out["errors"].append(f"YouTube search ({e.__class__.__name__}; try Settings, Update downloader)")
     return out
+
+
+@app.get("/api/search/details")
+def search_details(artist: str, title: str):
+    """Album, year and genre for the song card, asked for once the results are up."""
+    d = search.lookup(artist, title)
+    return {"details": asdict(d) if d else None}
 
 
 @app.post("/api/charts/download")
