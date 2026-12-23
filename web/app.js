@@ -4183,6 +4183,8 @@ async function openHighway(s, show) {
         <div class="row" style="gap:8px;margin-left:auto">${count ? `<button class="btn small primary" id="fxsave">${saveLabel}</button>` : ""}</div>`;
       const keepText = () => { const tx = $("#sectext", bar); if (tx) sec.text = tx.value; };
       $$("[data-nudge]", bar).forEach((b) => b.onclick = () => { keepText(); const k = b.dataset.nudge; sec.picked.has(k) ? sec.picked.delete(k) : sec.picked.add(k); fixBar(); });
+      const tx = $("#sectext", bar);
+      if (tx) tx.oninput = () => { sec.text = tx.value; };  // kept as you type, so a redraw of this panel (play, pause, a finished check) can't lose it
       const on2 = (id, f) => { const b = $(id, bar); if (b) b.onclick = f; };
       on2("#secA", () => { keepText(); sec.from = now(); if (sec.to <= sec.from) sec.to = Math.min(len, sec.from + 12); sec.where = ""; fixBar(); });
       on2("#secB", () => { keepText(); sec.to = now(); if (sec.to <= sec.from) sec.from = Math.max(0, sec.to - 12); sec.where = ""; fixBar(); });
@@ -4270,9 +4272,9 @@ async function openHighway(s, show) {
     e.preventDefault(); goTo(now() - Math.sign(e.deltaY) * 0.12);
   }, { passive: false });
   st.onKey = (e) => {
-    const typing = ["INPUT", "TEXTAREA"].includes(e.target.tagName);
-    if (e.key === "Escape") { if (st.sel) { st.sel = null; fixBar(); } else closeHighway(); }
-    else if (e.key === " " && !["BUTTON", "INPUT"].includes(e.target.tagName)) { e.preventDefault(); toggle(); }
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.isContentEditable;
+    if (e.key === "Escape") { if (typing) e.target.blur(); else if (st.sel) { st.sel = null; fixBar(); } else closeHighway(); }  // Escape in a text box just leaves it
+    else if (e.key === " " && !typing && e.target.tagName !== "BUTTON") { e.preventDefault(); toggle(); }  // never while typing: a space is a space
     else if (data.fixable && !st.playing && !typing) {
       const n = selNote();
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
