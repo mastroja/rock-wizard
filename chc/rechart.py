@@ -662,14 +662,24 @@ def run(folder: Path, plan: dict, on_step=lambda i: None, on_progress=lambda f: 
     needs_audio = plan["vocals"] in ("ai", "words") or any(plan[i]["expert"] == "ai" for i in INSTS)
     work = Path(tempfile.mkdtemp(prefix="chc_rechart_"))
     try:
-        stems = {}
+        stems, heard = {}, {}  # heard: which split the guitar and bass models listened to, for song.ini
         if needs_audio:
             on_step(1)
+            ai = plan["guitar"]["expert"] == "ai" or plan["bass"]["expert"] == "ai"
             if _audio_source(folder) == "stems":
                 stems = {n: audio.to_wav(folder / f"{n}.ogg", work / f"{n}.wav") for n in (*INSTS, "vocals")}
+                if ai and pipeline.extra_stems():
+                    # the folder's guitar track is everything but bass, drums and vocals (keys and
+                    # all), for playing along; the models listen to a cleaner split of the song
+                    on_progress(0.08)
+                    wav = pipeline.mix_of(stems.values(), work / "mix.wav")
+                    clean = pipeline.model_stems(wav, work, stems["guitar"], stems["bass"],
+                                                 lambda f: on_progress(0.08 + 0.5 * f), stop)
+                    heard = {"chc_stems": pipeline.stem_label(clean[0], stems["guitar"]),
+                             "chc_bass_stems": "ft" if clean[1] == stems["bass"] else "sw"}
+                    stems |= dict(zip(("guitar", "bass"), clean))
             else:
                 wav = audio.to_wav(next(folder / n for n in SONG_AUDIO if (folder / n).exists()), work / "input.wav")
-                ai = plan["guitar"]["expert"] == "ai" or plan["bass"]["expert"] == "ai"
                 extra = pipeline.extra_stems() if ai else False
                 span = 0.4 if extra else 0.55
                 pipeline._separate(wav, work, "htdemucs_ft", lambda f: on_progress(0.05 + span * f), stop)
@@ -783,6 +793,7 @@ def run(folder: Path, plan: dict, on_step=lambda i: None, on_progress=lambda f: 
         if "guitar" in tiers and plan["guitar_style"] == "busier":
             tags["guitar"] = ml.model_tag(ml.BUSIER)
         fields = {MARKER: " ".join(sorted(made)), "chc_models": " ".join(f"{k}:{v}" for k, v in sorted(tags.items()))}
+        fields |= {k: v for k, v in heard.items() if ("bass" if "bass" in k else "guitar") in tiers}
         fields |= {f"diff_{k}": v for k, v in tiers.items()}
         fields |= {f"diff_{i}": -1 for i in INSTS if TRACK[i] not in tracks}
         if sung:

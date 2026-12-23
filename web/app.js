@@ -1322,7 +1322,7 @@ function moreHTML(s, live, local, extra) {
     live ? (s.ours || s.mine || s.downloaded ? `<button class="btn small danger" id="liveremove">Remove from Quickplay</button>` : "")
       : `<button class="btn small danger" id="remove">Delete</button>`,
   ].join("");
-  const mine = s.ours || s.downloaded ? "" : `<label class="check"><input type="checkbox" id="mine" ${s.mine ? "checked" : ""}> I charted this myself</label>`;
+  const mine = (s.ours && !s.mine) || s.downloaded ? "" : `<label class="check"><input type="checkbox" id="mine" ${s.mine ? "checked" : ""}> I charted this myself</label>`;
   const parts = gone ? `<div class="rmparts"><div class="faint">Song doesn't have an instrument?</div><div class="row wrap">${gone}</div></div>` : "";
   return items || mine || extra || parts ? `<details class="fold"><summary><h2>More</h2></summary>${parts}${extra}${mine}<div class="row wrap" style="margin-top:12px">${items}</div></details>` : "";
 }

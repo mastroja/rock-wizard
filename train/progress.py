@@ -1,4 +1,4 @@
-"""Where run 17 is, step by step, for the progress bar in docs/overview.html.
+"""Where the current run (RUN, now run 18) is, step by step, for the progress bar in docs/overview.html.
 
 Reads data/v3/run.log, the step logs and data/v3/done/ (nothing else) and prints one JSON object:
 {updated, state, pct, eta, steps: [{id, part, label, state, pct, detail}]}. Each step's share of the
@@ -18,30 +18,12 @@ LOG, DONE = V3 / "run.log", V3 / "done"
 DOC = V3.parent.parent / "docs" / "overview.html"
 
 # (id, part, label, expected hours, log, total units or None). "Part" groups steps on the page.
+RUN, BEGIN, END = "Run 18", "v3 part 18 training start", "v3 part 18 training done"
+AFTER = "v3 part 15b training done"  # only lines after this count
 STEPS = [
-    ("encore_unpack", "Prep", "Unpack the Encore songs", 0.15, "encore_unpack", None),
-    ("encore_index", "Prep", "Add them to the song list", 0.15, "encore_index", None),
-    ("encore_feats_own", "Prep", "Training files from their own tracks", 0.4, "encore_feats_own", None),
-    ("encore_mert_own", "Prep", "Better ears listen to those tracks", 0.5, "encore_mert_own", None),
-    ("encore_separate", "Prep", "Split each song into instruments", 25.3, "encore_separate", None),
-    ("encore_feats_sep", "Prep", "Training files from the split tracks", 0.7, "encore_feats_sep", None),
-    ("encore_mert_sep", "Prep", "Better ears listen to the split tracks", 1.0, "encore_mert_sep", None),
-    ("r17_train_blaze", "Guitar", "Train Blaze, plain", 16.7, "r17_train_blaze", 60000),
-    ("r17_calibrate_blaze", "Guitar", "Tune its note thresholds", 0.3, "r17_calibrate_blaze", None),
-    ("r17_train_blaze_ears", "Guitar", "Train Blaze with better ears", 16.7, "r17_train_blaze_ears", 60000),
-    ("r17_calibrate_blaze_ears", "Guitar", "Tune its note thresholds", 0.3, "r17_calibrate_blaze_ears", None),
-    ("r17_compare_blaze_vs_31", "Guitar", "Score plain Blaze against Blaze 3.1", 0.4, "r17_compare_blaze_vs_31", None),
-    ("r17_compare_ears", "Guitar", "Score plain against better ears", 0.4, "r17_compare_ears", None),
-    ("r17_pick_ears", "Guitar", "Pick the winner", 0.01, "r17_pick_ears", None),
-    ("r17_tap", "Guitar", "Add tap notes to the winner", 1.5, "r17_tap", None),
-    ("r17_compare_blaze_app", "Guitar", "Score it against the app's Blaze 3.2", 0.4, "r17_compare_blaze_app", None),
-    ("r17_mert_bass_fit", "Bass", "Better ears for bass (only if they won)", 0.3, "r17_mert_bass", None),
-    ("r17_mert_bass_extract", "Bass", "Better ears listen to the bass tracks", 1.2, "r17_mert_bass", None),
-    ("r17_train_quake", "Bass", "Train Quake", 7.1, "r17_train_quake", 60000),
-    ("r17_calibrate_quake", "Bass", "Tune its note thresholds", 0.2, "r17_calibrate_quake", None),
-    ("r17_compare_quake", "Bass", "Score it against the app's Quake 2.2", 0.3, "r17_compare_quake", None),
-    ("r17_train_thunder", "Drums", "Train Thunder", 4.4, "r17_train_thunder", 50000),
-    ("r17_compare_thunder", "Drums", "Score it against the app's Thunder 2.0", 0.3, "r17_compare_thunder", None),
+    ("big_pilot", "Pilot", "Learn for 5,000 steps, then a look", 2.5, "big_pilot", 5000),
+    ("big_train", "Full run", "Keep learning to 60,000 steps", 25.0, "big_train", 60000),
+    ("big_score", "Full run", "Score it against Blaze on the 52 test songs", 0.5, "big_score", None),
 ]
 
 
@@ -79,7 +61,8 @@ def live(sid, logname, total):
             spd = (pts[-1][1] - recent[0][1]) / (n - recent[0][0]) if recent else 1.0
             return n / total, (total - n) * spd / 3600, f"step {n:,} of {total:,}"
         return 0.0, None, "starting"
-    m = re.findall(r"^(\d+)/(\d+) \(([\d.]+)s each\)", text, re.M)
+    m = (re.findall(r"^(\d+)/(\d+) \(([\d.]+)s each\)", text, re.M)
+         or re.findall(r"^(\d+) (\d+) .*\(([\d.]+)s/song\)", text, re.M))
     if m:
         a, b, s = int(m[-1][0]), int(m[-1][1]), float(m[-1][2])
         return a / b, (b - a) * s / 3600, f"{a:,} of {b:,}"
@@ -88,18 +71,16 @@ def live(sid, logname, total):
 
 def main():
     log = read(LOG)
-    start = log.find("v3 part 17 more songs start")
+    log = log[log.rfind(AFTER):] if AFTER in log else log
+    start = log.find(BEGIN)
     log = log[start:] if start >= 0 else ""
     lines = log.strip().splitlines()
     started = {l.split()[0] for l in lines if re.match(r"^\S+ start ", l)}
-    skipped_bass = "-> plain" in log  # better ears lost: bass trains without them
     paused = bool(lines) and lines[-1].startswith("paused") or (V3 / "PAUSE").exists()
     failed = [l.split()[0] for l in lines if " FAILED " in l and not (DONE / l.split()[0]).exists()]
 
     steps, have, total, left_h, running = [], 0.0, 0.0, 0.0, None
     for sid, part, label, est, logname, units in STEPS:
-        if skipped_bass and sid.startswith("r17_mert_bass"):
-            continue
         st, pct, detail = "waiting", 0.0, ""
         if (DONE / sid).exists():
             st, pct = "done", 1.0
@@ -123,11 +104,11 @@ def main():
         have += est * pct
         steps.append({"id": sid, "part": part, "label": label, "state": st, "pct": round(pct, 4), "detail": detail, "hours": est})
 
-    state = ("done" if "v3 part 17 training done" in log else "failed" if failed else "paused" if paused
+    state = ("done" if END in log else "failed" if failed else "paused" if paused
              else "stalled" if any(s["state"] == "stalled" for s in steps) else "running")
     eta = datetime.now() + timedelta(hours=left_h)
     out = json.dumps({
-        "run": "Run 17",
+        "run": RUN,
         "updated": datetime.now().strftime("%a %b %d, %I:%M %p").replace(" 0", " "),
         "updated_ts": int(time.time()),
         "state": state,

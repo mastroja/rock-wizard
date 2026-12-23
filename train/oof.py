@@ -17,14 +17,16 @@ from pathlib import Path
 
 import numpy as np
 
-from . import data
+from . import ceiling, data
 
 FOLDS = 4
 
 
 def fold_of(song: dict) -> int:
-    """Which copy of Blaze leaves this training song out (independent of the train/val/test cut)."""
-    return zlib.crc32(("oof:" + song.get("split_key", song["name"])).encode("utf-8")) % FOLDS
+    """Which copy of Blaze leaves this training song out (independent of the train/val/test cut).
+    Tags like "(Harmonix)" or "(Live)" don't count, so two charts of one song go together."""
+    name = song.get("split_key", song["name"])
+    return zlib.crc32(("oof:" + (ceiling.key(name) or name)).encode("utf-8")) % FOLDS
 
 
 def fold_path(k: int) -> Path:

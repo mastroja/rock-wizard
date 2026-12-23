@@ -1377,7 +1377,7 @@ async def song_mine(req: Request):
     require_owner(req)
     b = await req.json()
     f = body_folder(b["folder"])
-    if library.is_ours(f):
+    if b.get("mine") and library.is_ours(f):  # taking the mark off is always fine: it is what blocks updates
         raise HTTPException(400, "RockWizard made this chart")
     if not (f / "song.ini").exists():
         raise HTTPException(400, "This song has no song.ini to mark")

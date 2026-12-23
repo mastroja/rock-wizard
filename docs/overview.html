@@ -150,30 +150,30 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
   <p class="mute" style="font-size:18px">Pick a song and RockWizard writes a playable YARG chart for it: guitar, bass, drums and vocals, on every difficulty. Friends use it from their phones, and charts land on the Steam Deck by themselves.</p>
   <div class="pills">
     <span class="pill live">Live at rockwizard.org</span>
-    <span class="pill">In the app: Blaze 3.2 · Quake 2.2 · Thunder 2.0</span>
+    <span class="pill">In the app: Blaze 4.0 · Quake 3.0 · Thunder 2.0</span>
     <span class="pill">Learning from 959 library songs + 2,329 Encore songs</span>
-    <span class="pill">Updated Dec 16, 2026</span>
+    <span class="pill">Updated Dec 22, 2026</span>
   </div>
 </header>
 
 <nav aria-label="Sections">
-  <a href="#now">Running now</a><a href="#models">Models</a><a href="#next">What's next</a><a href="#tried">Tried</a><a href="#data">Training data</a><a href="#app">The app</a><a href="#everyone">For everyone</a>
+  <a href="#now">Latest run</a><a href="#models">Models</a><a href="#next">What's next</a><a href="#tried">Tried</a><a href="#data">Training data</a><a href="#app">The app</a><a href="#everyone">For everyone</a>
 </nav>
 
 <section id="now">
   <div>
-    <h2>Run 17: every part learns from 3.4× the songs</h2>
-    <p class="mute" style="margin-top:8px">The Encore songs are split into instruments, then Blaze trains twice (plain and with better ears) and the better one wins. Quake and Thunder train after it. Nothing goes into the app until you've seen the scores and said yes.</p>
+    <h2>Run 18: the big one</h2>
+    <p class="mute" style="margin-top:8px">One model from the guitar audio to the whole guitar chart: Blaze's ears plus a writer that hears the music and its own earlier notes. On its own it just missed Blaze (0.265 exact frets against 0.277). But the two make different mistakes, so together they score 0.311. That pair is Blaze 4.0, picked in 3 of 4 blind play tests and in the app since Dec 22.</p>
   </div>
   <div class="card run" id="run">
     <div class="run-top">
-      <div><div class="run-pct num" id="run-pct">5%<small>of run 17</small></div></div>
+      <div><div class="run-pct num" id="run-pct">0%<small>of run 18</small></div></div>
       <div style="display:grid;gap:6px;justify-items:end;text-align:right">
         <span class="state running" id="run-state">Running</span>
         <span class="small" id="run-eta"></span>
       </div>
     </div>
-    <div class="bar big" role="progressbar" aria-label="Run 17 progress" aria-valuemin="0" aria-valuemax="100" id="run-bar"><i style="width:5%"></i></div>
+    <div class="bar big" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="100" id="run-bar"><i style="width:0%"></i></div>
     <div class="parts" id="run-parts"></div>
     <p class="small" id="run-note">Each step's share of the bar is how long it should take. Pausing for games stops the clock; the finish time moves back by the length of the pause.</p>
   </div>
@@ -196,14 +196,17 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
 
 <section id="next">
   <h2>What's next</h2>
-  <p class="mute">Guitar frets are the biggest gap: Blaze gets 0.28 exact frets where two humans agree about 0.52. Training runs go one at a time on the graphics card.</p>
+  <p class="mute">Guitar frets are the biggest gap: Blaze gets 0.31 exact frets where two humans agree about 0.52. Training runs go one at a time on the graphics card.</p>
   <ol class="road">
-    <li class="now"><div><b>Run 17: more songs, and better ears decided</b><span>The progress bar above. Blaze trains with and without the MERT music model on the same songs, and the winner decides how bass trains too.</span></div><em>Now · about Sat Dec 19</em></li>
-    <li><div><b>Note-by-note writer, done properly (run 15)</b><span>Four copies of Blaze, each trained without a quarter of the songs, so the writer learns from what Blaze hears on songs it doesn't know. Redone on top of run 17's Blaze.</span></div><em>After run 17</em></li>
+    <li class="done"><div><b>Run 17: more songs, and better ears decided</b><span>Bass is a clear win, guitar a small one, drums promising but close. Plain Blaze beat better ears, so those are dropped. The new bass went into the app on Dec 22 as Quake 3.0.</span></div><em>Finished Dec 20</em></li>
+    <li class="done"><div><b>Note-by-note writer, done properly (runs 15 and 15b)</b><span>A writer reading Blaze's guesses and picking frets in order lost to Blaze: 0.235 exact frets against 0.277. Rewriting Blaze's notes doesn't beat trusting Blaze.</span></div><em>Finished Dec 21</em></li>
+    <li class="done"><div><b>One model from audio to the whole chart (run 18)</b><span>Just behind Blaze alone (0.265 against 0.277), clearly ahead together with it: 0.311 exact frets and 0.859 notes at the right time, better on 38 of 52 test songs.</span></div><em>Finished Dec 22</em></li>
+    <li class="done"><div><b>Blind play test, then Blaze 4.0</b><span>Four songs charted by the old and new guitar, marked only A and B. The new one won three.</span></div><em>In the app Dec 22</em></li>
+    <li><div><b>Steadier beats</b><span>On some songs the tempo jumps around (Black on Black on Black swings between about 100 and 140 BPM), which makes a good chart feel lost.</span></div><em>Not started</em></li>
     <li><div><b>A pitch transcriber as a helper</b><span>Spotify's Basic Pitch turns audio into played notes. Feeding those to Blaze could help frets follow the melody. A quick side test.</span></div><em>Next free slot</em></li>
-    <li><div><b>Learn from your fixes</b><span>Moments you fixed or checked, and sections you described and kept, become training data once there are a few hundred.</span></div><em>As fixes add up</em></li>
+    <li><div><b>Learn from your fixes</b><span>Moments you fixed or checked, and sections you described and kept, become training data once there are about 300. 79 so far, nearly all guitar.</span></div><em>As fixes add up</em></li>
     <li><div><b>Vocals and keys from the Encore charts</b><span>Count the Encore charts with human vocal and keys parts; if there are enough, train a real vocals model and a first keys part.</span></div><em>Planned</em></li>
-    <li><div><b>One model from audio to the whole chart</b><span>Timing and frets written together, straight from the audio. The biggest upside, and with about 3,300 charts it's finally worth trying.</span></div><em>Later</em></li>
+    
     <li><div><b>Full-band play test</b><span>Play drums and vocals on RockWizard charts, rate them, and fix drum notes with tap-to-fix.</span></div><em>When the gear arrives</em></li>
   </ol>
   <div class="cols">
@@ -227,8 +230,8 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
   <h2>Tried, and not kept</h2>
   <div class="card">
     <ul class="list" style="columns:2 320px;column-gap:28px;display:block">
-      <li style="break-inside:avoid;margin-bottom:12px"><b>Better ears alone (run 16)</b><span>Holds jumped 0.485 → 0.676 but frets dipped 0.264 → 0.254. Tried again in run 17 with 3.4× the songs, head to head.</span></li>
-      <li style="break-inside:avoid;margin-bottom:12px"><b>Note-by-note writer, first try (run 14)</b><span>0.255 exact frets against Blaze's 0.264: it learned to copy Blaze. Run 15 does it properly.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Better ears (runs 16 and 17)</b><span>The MERT music model as extra input. On the same 3.4× songs, plain Blaze averaged 0.631 and better ears 0.625.</span></li>
+      <li style="break-inside:avoid;margin-bottom:12px"><b>Note-by-note writer (runs 14, 15 and 15b)</b><span>Picking frets in order from Blaze's guesses: 0.255 vs 0.264 in run 14 (it learned to copy Blaze), then 0.235 vs 0.277 done properly in 15b.</span></li>
       <li style="break-inside:avoid;margin-bottom:12px"><b>Rhythm guitar from 25 charts (run 13)</b><span>Timing rose (0.797 → 0.818), frets didn't. Copying the lead chart is still better.</span></li>
       <li style="break-inside:avoid;margin-bottom:12px"><b>Bigger network for drums (run 12)</b><span>0.750 right pad against 0.765 for the smaller one.</span></li>
       <li style="break-inside:avoid;margin-bottom:12px"><b>Guitar and bass on the bigger set (run 11)</b><span>Guitar found taps but its frets fell (0.245 vs 0.264); bass came out even.</span></li>
@@ -252,7 +255,7 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
           <tr><td>v2 · Oct 25</td><td class="num">790</td><td class="num">734</td><td class="num">248</td></tr>
           <tr><td>v3 · Nov 17</td><td class="num">790</td><td class="num">734</td><td class="num">611</td></tr>
           <tr><td>v4 · Dec 11</td><td class="num">959</td><td class="num">749</td><td class="num">697</td></tr>
-          <tr><td><b>v5 · run 17</b></td><td class="num"><b>3,288</b></td><td class="num"><b>~2,950</b></td><td class="num"><b>~2,800</b></td></tr>
+          <tr><td><b>v5 · run 17</b></td><td class="num"><b>3,288</b></td><td class="num"><b>3,008</b></td><td class="num"><b>2,844</b></td></tr>
         </tbody>
       </table>
     </div>
@@ -261,6 +264,7 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
         <li><b>Only human charts</b><span>The app's own charts are never training data, except moments you fixed or confirmed yourself.</span></li>
         <li><b>The Encore songs</b><span>2,329 official game charts the library doesn't have, mostly Harmonix and Neversoft. They live on S: for training only and never show up in the game or on the Deck.</span></li>
         <li><b>Fair tests</b><span>Test and check songs are always the library's own, and any Encore song with the same title is left out, so scores stay comparable.</span></li>
+        <li><b>Mixing studios</b><span>Most Encore songs are Rock Band charts. Checked after run 17: they didn't hold guitar back on Guitar Hero or fan-made songs.</span></li>
       </ul>
     </div>
   </div>
@@ -357,10 +361,10 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
   <p class="small">The hub only keeps cards, @handles and invites: never audio, charts, folders or settings. It runs on Cloudflare's free plan.</p>
 </section>
 
-<footer>Scores come from the training logs (data/v3/run.log and the compare logs); vocals from train.eval_vocals on Dec 14. Run 17's bar comes from train/progress.py, which reads the same logs. Test songs never take part in training or tuning.</footer>
+<footer>Scores come from the training logs (data/v3/run.log and the compare logs); vocals from train.eval_vocals on Dec 14. The run's bar comes from train/progress.py, which reads the same logs. Test songs never take part in training or tuning.</footer>
 </main>
 
-<script id="run-data" type="application/json">{"run": "Run 17", "updated": "Wed Dec 16, 3:38 PM", "updated_ts": 1797453501, "state": "running", "pct": 0.0797, "eta": "Sat Dec 19, around 4 PM", "hours_left": 72.9, "steps": [{"id": "encore_unpack", "part": "Prep", "label": "Unpack the Encore songs", "state": "done", "pct": 1.0, "detail": "", "hours": 0.15}, {"id": "encore_index", "part": "Prep", "label": "Add them to the song list", "state": "done", "pct": 1.0, "detail": "", "hours": 0.15}, {"id": "encore_feats_own", "part": "Prep", "label": "Training files from their own tracks", "state": "done", "pct": 1.0, "detail": "", "hours": 0.4}, {"id": "encore_mert_own", "part": "Prep", "label": "Better ears listen to those tracks", "state": "done", "pct": 1.0, "detail": "", "hours": 0.5}, {"id": "encore_separate", "part": "Prep", "label": "Split each song into instruments", "state": "running", "pct": 0.2006, "detail": "468 of 2,333 songs", "hours": 25.3}, {"id": "encore_feats_sep", "part": "Prep", "label": "Training files from the split tracks", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.7}, {"id": "encore_mert_sep", "part": "Prep", "label": "Better ears listen to the split tracks", "state": "waiting", "pct": 0.0, "detail": "", "hours": 1.0}, {"id": "r17_train_blaze", "part": "Guitar", "label": "Train Blaze, plain", "state": "waiting", "pct": 0.0, "detail": "", "hours": 16.7}, {"id": "r17_calibrate_blaze", "part": "Guitar", "label": "Tune its note thresholds", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_train_blaze_ears", "part": "Guitar", "label": "Train Blaze with better ears", "state": "waiting", "pct": 0.0, "detail": "", "hours": 16.7}, {"id": "r17_calibrate_blaze_ears", "part": "Guitar", "label": "Tune its note thresholds", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_compare_blaze_vs_31", "part": "Guitar", "label": "Score plain Blaze against Blaze 3.1", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.4}, {"id": "r17_compare_ears", "part": "Guitar", "label": "Score plain against better ears", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.4}, {"id": "r17_pick_ears", "part": "Guitar", "label": "Pick the winner", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.01}, {"id": "r17_tap", "part": "Guitar", "label": "Add tap notes to the winner", "state": "waiting", "pct": 0.0, "detail": "", "hours": 1.5}, {"id": "r17_compare_blaze_app", "part": "Guitar", "label": "Score it against the app's Blaze 3.2", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.4}, {"id": "r17_mert_bass_fit", "part": "Bass", "label": "Better ears for bass (only if they won)", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_mert_bass_extract", "part": "Bass", "label": "Better ears listen to the bass tracks", "state": "waiting", "pct": 0.0, "detail": "", "hours": 1.2}, {"id": "r17_train_quake", "part": "Bass", "label": "Train Quake", "state": "waiting", "pct": 0.0, "detail": "", "hours": 7.1}, {"id": "r17_calibrate_quake", "part": "Bass", "label": "Tune its note thresholds", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.2}, {"id": "r17_compare_quake", "part": "Bass", "label": "Score it against the app's Quake 2.2", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}, {"id": "r17_train_thunder", "part": "Drums", "label": "Train Thunder", "state": "waiting", "pct": 0.0, "detail": "", "hours": 4.4}, {"id": "r17_compare_thunder", "part": "Drums", "label": "Score it against the app's Thunder 2.0", "state": "waiting", "pct": 0.0, "detail": "", "hours": 0.3}]}</script>
+<script id="run-data" type="application/json">{"run": "Run 18", "updated": "Tue Dec 22, 7:59 PM", "updated_ts": 1797987572, "state": "done", "pct": 1.0, "eta": "", "hours_left": 0.0, "steps": [{"id": "big_pilot", "part": "Pilot", "label": "Learn for 5,000 steps, then a look", "state": "done", "pct": 1.0, "detail": "", "hours": 2.5}, {"id": "big_train", "part": "Full run", "label": "Keep learning to 60,000 steps", "state": "done", "pct": 1.0, "detail": "", "hours": 25.0}, {"id": "big_score", "part": "Full run", "label": "Score it against Blaze on the 52 test songs", "state": "done", "pct": 1.0, "detail": "", "hours": 0.5}]}</script>
 <script>
 {
 const esc = v => String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -372,7 +376,7 @@ const words = { running: "Running", paused: "Paused", failed: "Stopped: a step f
 function drawRun(d) {
   shown = d;
   const p = pc(d.pct || 0);
-  document.getElementById("run-pct").innerHTML = `${p}%<small>of run 17</small>`;
+  document.getElementById("run-pct").innerHTML = `${p}%<small>of ${esc((d.run || "the run").toLowerCase())}</small>`;
   const bar = document.getElementById("run-bar");
   bar.firstElementChild.style.width = p + "%";
   bar.setAttribute("aria-valuenow", p);
@@ -401,7 +405,7 @@ drawRun(shown);
     if (!window.claude || !window.claude.use) return;
     const db = await window.claude.use("db");
     if (!db) return;
-    db.doc("progress/run17").onSnapshot(s => {
+    db.doc("progress/current").onSnapshot(s => {
       if (s.exists) { const d = s.data(); if ((d.updated_ts || 0) >= (shown.updated_ts || 0)) drawRun(d); }
     }, () => {});
   } catch (e) { /* the page keeps the numbers it was published with */ }
@@ -410,28 +414,28 @@ drawRun(shown);
 /* ---- models ---- */
 const M = {
   guitar: {
-    title: "Blaze 3.2", measure: "exact frets F1", score: 0.281, ceil: 0.516,
-    facts: [["Notes at the right time", "0.885"], ["Holds", "0.728"], ["Taps", "0.311"], ["Way to the ceiling", "54%"]],
+    title: "Blaze 4.0", measure: "exact frets F1", score: 0.311, ceil: 0.516,
+    facts: [["Notes at the right time", "0.859"], ["Melody shape", "0.812"], ["Way to the ceiling", "60%"]],
     rows: [
       ["Blaze 2.0", "Oct 25", 0.193, "Learns from separated guitar stems."],
       ["Blaze 2.1", "Oct 26", 0.194, "Follows the melody: each note moves up, stays or moves down."],
       ["Blaze 2.2", "Oct 26", 0.233, "Learns how many frets each note has."],
       ["Blaze 3.0", "Nov 9", 0.271, "A much bigger network that spots repeated riffs."],
       ["Blaze 3.1", "Nov 10", 0.281, "Hears the cleaner BS-RoFormer guitar stem. Holds tuned Nov 17: 0.528 → 0.728."],
-      ["Blaze 3.2", "Dec 14", 0.281, "Adds tap notes (0 → 0.311) on top of 3.1; every other score the same."],
+      ["Blaze 3.2", "Dec 14", 0.281, "Adds tap notes (0 → 0.311) on top of 3.1; every other score the same. On the newer test set it scores 0.264."],
+      ["Blaze 4.0", "Dec 22", 0.311, "Two networks that make different mistakes, both trained on 3.4× the songs, choosing notes together (0.264 → 0.311 on the newer test set). Skips places where the guitar track is silent."],
     ],
-    next: "Plain against better ears, both on 3.4× the songs. On run 17's larger test set Blaze 3.1 scores 0.264, so that's the number to beat.",
-    note: "Blaze 1.0 and 1.1 (Oct 24) came before this test set. Blaze Busy 1.0 is a side model for Rechart's Busier style.",
+    note: "Blaze 1.0 and 1.1 (Oct 24) came before these test sets; Blaze 4.0 is scored on the newer one of 52 songs. Blaze Busy 1.0 is a side model for Rechart's Busier style.",
   },
   bass: {
-    title: "Quake 2.2", measure: "exact frets F1", score: 0.476, ceil: 0.647,
-    facts: [["Notes at the right time", "0.905"], ["Melody shape", "0.928"], ["Way to the ceiling", "74%"]],
+    title: "Quake 3.0", measure: "exact frets F1", score: 0.503, ceil: 0.647,
+    facts: [["Notes at the right time", "0.899"], ["Melody shape", "0.930"], ["Holds", "0.772"], ["Way to the ceiling", "78%"]],
     rows: [
       ["Quake 2.0", "Oct 25", 0.455, "Learns from 734 songs instead of 252."],
       ["Quake 2.1", "Oct 26", 0.455, "Follows the melody: shape 0.850 → 0.909, holds 0.584 → 0.676."],
       ["Quake 2.2", "Nov 17", 0.476, "Hears the BS-RoFormer bass stem (0.463 → 0.476 on the same songs)."],
+      ["Quake 3.0", "Dec 22", 0.503, "Learns from about 4× the bass charts (0.472 → 0.503 on the newer test set)."],
     ],
-    next: "Quake on 3.4× the songs, with better ears only if they win for guitar.",
     note: "Quake 1.0 and 1.1 (Oct 24) learned from only 252 bass charts, before this test set.",
   },
   drums: {
@@ -443,8 +447,8 @@ const M = {
       ["RoFormer stem", "Nov 17", 0.772, 0.746, 31, "Heard the BS-RoFormer drum stem, the separator guitar and bass use."],
       ["Bigger network", "Nov 20", 0.765, 0.750, 37, "Run 12: the network that lifted guitar the most."],
     ],
-    next: "Thunder on 3.4× the songs: the first drum model with far more data, not just a new setting.",
-    note: "Thunder 2.0 has been in the app since Oct 25. Nothing tried since has beaten it.",
+    next: "Learns from about 4× the drum charts. 0.763 → 0.778 on 31 songs: ahead, but too close to call. Not in the app yet.",
+    note: "Thunder 2.0 has been in the app since Oct 25. Run 17 is the first try to score above it.",
   },
   vocals: {
     title: "Vocals", measure: "on pitch", big: "91%",
@@ -469,15 +473,14 @@ function drawModel(k) {
     <p class="small">${m.note}</p></div>`;
   let body = "";
   if (m.rows) {
-    body = m.rows.map(r => `<div class="row"><b>${r[0]}<span>${r[1]}</span></b>${track(r[2], max, m.ceil)}<span class="num">${r[2].toFixed(3)}</span><p>${r[3]}</p></div>`).join("") +
-      `<div class="row"><b>Run 17<span>about Sat Dec 19</span></b>${track(m.score, max, m.ceil, "next")}<span class="num">?</span><p>${m.next}</p></div>`;
+    body = m.rows.map(r => `<div class="row"><b>${r[0]}<span>${r[1]}</span></b>${track(r[2], max, m.ceil)}<span class="num">${r[2].toFixed(3)}</span><p>${r[3]}</p></div>`).join("");
     body = `<div class="legend"><span>${m.measure}</span><span class="ceil">human ceiling ${m.ceil.toFixed(3)}</span></div>` + body;
   } else if (m.tries) {
     const most = 0.03;
-    body = `<h3>Every try lost to Thunder 2.0</h3>
+    body = `<h3>Every try before run 17 lost to Thunder 2.0</h3>
       <p class="small" style="margin-bottom:4px">Each try against Thunder 2.0 on the same test songs. The red bar is how much right-pad F1 it lost; a full bar is 0.03.</p>` +
       m.tries.map(r => `<div class="row"><b>${r[0]}<span>${r[1]}</span></b><div class="delta"><i style="width:${((r[2] - r[3]) / most * 100).toFixed(1)}%"></i></div><span class="num lost">−${(r[2] - r[3]).toFixed(3)}</span><p>${r[5]} ${r[2].toFixed(3)} → ${r[3].toFixed(3)} on ${r[4]} songs.</p></div>`).join("") +
-      `<div class="row"><b>Run 17<span>about Sat Dec 19</span></b><div class="delta next"></div><span class="num">?</span><p>${m.next}</p></div>`;
+      `<div class="row"><b>Run 17<span>Dec 20</span></b><div class="delta next"></div><span class="num">+0.015</span><p>${m.next}</p></div>`;
   } else {
     body = m.bars.map(r => `<div class="row"><b>${r[0]}</b>${track(r[1], 1)}<span class="num">${pc(r[1])}%</span><p>${r[2]}</p></div>`).join("");
   }

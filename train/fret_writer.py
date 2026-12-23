@@ -37,6 +37,9 @@ from chc import nn as cnn
 from . import data, metrics, tap_head
 
 BASE = Path("models/guitar.pt")
+# Run 15b: read only Blaze's 13 outputs, not its trunk features. Copies trained apart from each
+# other (and from Blaze) mean the same things by their outputs but not by their trunk features.
+OUTPUTS_ONLY = False
 SHAPES = [c for k in (1, 2, 3) for c in itertools.combinations(range(5), k)]  # 25 fret shapes
 CLS = {s: i for i, s in enumerate(SHAPES)}
 START = len(SHAPES)       # the token before a song's first note
@@ -237,6 +240,10 @@ def load_recs(folder: Path, split):
             continue
         r = dict(np.load(p))
         if str(r["split"]) == split:
+            if OUTPUTS_ONLY:
+                for key in ("h_x", "b_x"):
+                    if key in r:
+                        r[key] = r[key][:, -13:]
             out.append(r)
     return out
 
@@ -334,7 +341,12 @@ def main():
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--oof", nargs="?", const="models/v3/blaze_fold{k}.pt", default=None,
                     help="cache: training songs heard by the held-out copies of Blaze (train.oof)")
+    ap.add_argument("--base", default=str(BASE), help="the Blaze whose notes the writer rewrites")
+    ap.add_argument("--outputs-only", action="store_true",
+                    help="train/score: the writer reads only Blaze's 13 outputs per note (run 15b)")
     args = ap.parse_args()
+    globals()["BASE"] = Path(args.base)
+    globals()["OUTPUTS_ONLY"] = args.outputs_only
     device = "cuda" if torch.cuda.is_available() else "cpu"
     folder, out = Path(args.dir), Path(args.out)
     if args.smoke and (folder.resolve() == (data.V3 / "fretw").resolve() or out.resolve().parent.name == "v3"):

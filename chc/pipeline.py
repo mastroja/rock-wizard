@@ -96,6 +96,15 @@ def stem_label(guitar_wav: Path, other_wav: Path) -> str:
     return "s6" if Path(guitar_wav).parent.name == "six" else "sw"
 
 
+def mix_of(wavs, out: Path) -> Path:
+    """A song's stems (wav) added back up to the whole song, written to `out`."""
+    waves = [audio.read_wav(w) for w in wavs]
+    n = max(x.shape[-1] for x, _ in waves)
+    mix = sum(np.pad(x, [(0, 0)] * (x.ndim - 1) + [(0, n - x.shape[-1])]) for x, _ in waves)
+    audio.write_wav(out, mix[None], waves[0][1])
+    return out
+
+
 def model_stems(wav: Path, work: Path, other_wav: Path, bass_wav: Path, on_progress,
                 stop: threading.Event) -> tuple[Path, Path]:
     """The stems the guitar and bass models were trained on, from the whole song `wav`, given

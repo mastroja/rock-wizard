@@ -1,5 +1,5 @@
 """python train/keep_awake.py <marker> <log file> : keep Windows from idle-sleeping (the same
-request a video player makes) until the log contains the marker, the run pauses, or 30 hours
+request a video player makes) until the log contains the marker, the run pauses, or 72 hours
 pass."""
 import ctypes
 import sys
@@ -15,7 +15,7 @@ start = time.time()
 # Any "paused" line after that counts, not just the last one: another line (such as a queued
 # run standing down) can land after it within the minute between checks.
 seen = len(LOG.read_text(errors="replace")) if LOG.exists() else 0
-while time.time() - start < 30 * 3600:
+while time.time() - start < 72 * 3600:
     if LOG.exists():
         text = LOG.read_text(errors="replace")[seen:]
         lines = text.strip().splitlines()

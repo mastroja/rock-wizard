@@ -5,12 +5,13 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from . import features, feedback, nn
+from . import features, feedback, nn, writer
 
 MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
 _cache: dict = {}
 _settings: dict = {}  # per-kind decoding thresholds saved in the model file
 _meta: dict = {}  # per-kind feature kind and expected stem source
+_writers: dict = {}  # kind -> the note-by-note writer, for models that have one (chc.writer)
 _tags: dict = {}  # (model file, mtime) -> fingerprint
 last: dict = {}  # part -> (frame probabilities, note threshold) of the last chart made, for chc.spots
 heard_extra: dict = {}  # part -> {"model": which model file heard it, "tap": its tap column}, for chc.sections
@@ -45,6 +46,8 @@ def load(kind: str, device=None):
         m.load_state_dict(ck["state"])
         m.tail = nn.tail_of(ck)
         m.eval()
+        if ck.get("writer"):
+            _writers[kind] = writer.unpack(ck["writer"], device)
         _cache[kind] = (m, ck.get("thr", 0.4))
         _meta[kind] = {"features": fkind, "stems": ck.get("dm_src", "ft"), "ext": ck.get("ext")}
         if ck.get("decode"):
@@ -189,6 +192,25 @@ def play_settings(kind: str, model: str | None = None) -> dict:
     return settings
 
 
+SILENT_DB = -50.0  # a guitar stem quieter than this has no guitar in it, only what the splitter left behind
+
+
+def heard_frames(wave: np.ndarray, sr: int, n: int) -> np.ndarray:
+    """For each of n model frames: does the stem make a sound there (its loudest 50 ms from just
+    before the frame to 0.3 s after it reaches SILENT_DB)? The models hear every song at the same
+    loudness, so a song without guitar sounds to them like faint music, and they chart it."""
+    hop = max(1, int(sr * 0.025))
+    total = np.concatenate([[0.0], np.cumsum(np.asarray(wave, dtype=np.float64) ** 2)])
+    at = np.arange(max(1, len(wave) // hop)) * hop
+    ends = np.minimum(at + 2 * hop, len(wave))
+    loud = 10 * np.log10((total[ends] - total[at]) / (2 * hop) + 1e-12) >= SILENT_DB
+    count = np.concatenate([[0], np.cumsum(loud)])
+    t = np.arange(n) / features.FPS
+    lo = np.clip(((t - 0.05) * sr / hop).astype(int), 0, len(loud))
+    hi = np.clip(((t + 0.3) * sr / hop).astype(int) + 1, 0, len(loud))
+    return count[hi] > count[lo]
+
+
 def fretted_notes(kind: str, wave: np.ndarray, sr: int, with_features=False, style: str = "normal",
                   sensitivity: float = 1.0):
     """Guitar/bass -> [(time_s, (lanes...), sustain_s, hammer_on or None, confidence)]
@@ -203,9 +225,17 @@ def fretted_notes(kind: str, wave: np.ndarray, sr: int, with_features=False, sty
     if style == "cleaner":
         settings["thr"] += CLEANER_THR
     settings["thr"] *= sensitivity  # under 1: more willing to call something a note
-    last[kind] = (prob, settings["thr"])
+    heard = heard_frames(wave, sr, len(prob)) if kind == "guitar" else np.ones(len(prob), dtype=bool)
+    last[kind] = (prob * heard[:, None], settings["thr"])  # nothing to check where nothing plays
     heard_extra[kind] = {"model": model, "tap": tail.get("tap")}
-    notes = decode_fretted(kind, prob, taps=tail.get("tap"), **settings)
+    written = None
+    if model in _writers:
+        base = decode_settings(model)["thr"]
+        written = writer.chart(_writers[model], prob, feats, next(_writers[model].parameters()).device,
+                               settings.get("size_bias", (1.0, 1.0)), settings["thr"] - base,
+                               settings["thr"] if sensitivity < 1 else None)
+    notes = [n for n in decode_fretted(kind, prob, taps=tail.get("tap"), written=written, **settings)
+             if heard[min(int(round(n[0] * features.FPS)), len(heard) - 1)]]
     return (notes, feats) if with_features else notes
 
 
@@ -219,7 +249,7 @@ def _hold_run(sustain: np.ndarray, thr: float) -> int:
 
 
 def decode_fretted(kind: str, prob: np.ndarray, thr=0.35, ratios=None, hopo=0.5, sus=0.5, rel=1.0,
-                   size_bias=(1.0, 1.0), max_chord=None, min_hold=None, gap_hold=None, taps=None, tap=0.5):
+                   size_bias=(1.0, 1.0), max_chord=None, min_hold=None, gap_hold=None, taps=None, tap=0.5, written=None):
     """Model probabilities -> notes.
 
     Note times are peaks of the strongest lane probability. A second (third) lane joins
@@ -237,6 +267,9 @@ def decode_fretted(kind: str, prob: np.ndarray, thr=0.35, ratios=None, hopo=0.5,
     rule missed when the next note is at least that far away and the sustain output averages
     `level` right after the note: humans hold most notes with half a second or more of space
     after them, and the model's output often dips too early to say so.
+
+    written: [(frame, lanes)] when the times and frets are already chosen (chc.writer); then only
+    holds, hammer-ons and taps are read here.
     """
     ratios = ratios or CHORD_RATIO[kind]
     most = max_chord or MAX_CHORD[kind]
@@ -247,7 +280,7 @@ def decode_fretted(kind: str, prob: np.ndarray, thr=0.35, ratios=None, hopo=0.5,
     has_size = prob.shape[1] >= 13
     bias = np.array([1.0, *size_bias])
     onset = prob[:, 13:14] if prob.shape[1] >= 14 else lanes_p.max(axis=1, keepdims=True)
-    frames = [fr for fr, _, _ in nn.pick(onset, thr)]
+    frames = [fr for fr, _, _ in nn.pick(onset, thr)] if written is None else [fr for fr, _ in written]
     out, segs, rels = [], [], []
     for k, fr in enumerate(frames):
         seg = lanes_p[max(0, fr - 2): fr + 3].max(axis=0)
@@ -255,7 +288,9 @@ def decode_fretted(kind: str, prob: np.ndarray, thr=0.35, ratios=None, hopo=0.5,
         if has_rel:
             rels.append(prob[max(0, fr - 2): fr + 3, 7:10].max(axis=0))
         order = np.argsort(-seg)
-        if has_size:
+        if written is not None:
+            lanes = written[k][1]
+        elif has_size:
             n = int(np.argmax(prob[max(0, fr - 2): fr + 3, 10:13].max(axis=0) * bias)) + 1
             lanes = [int(l) for l in order[:min(n, most)]]
         else:
@@ -281,7 +316,7 @@ def decode_fretted(kind: str, prob: np.ndarray, thr=0.35, ratios=None, hopo=0.5,
                 if gap >= gap_hold[0] and after[:10].mean() >= gap_hold[1]:
                     length = max((_hold_run(after, 0.1) + 2) / features.FPS, min(gap - 0.12, 0.5 * gap + 0.2))
         out.append((fr / features.FPS, tuple(sorted(lanes)), round(length, 3), hopo, float(seg[order[0]])))
-    if has_rel and rel > 0 and out:
+    if has_rel and rel > 0 and out and written is None:
         placed = follow_directions([n[1] for n in out], segs, rels, rel)
         out = [(n[0], lanes, *n[2:]) for n, lanes in zip(out, placed)]
     return out
