@@ -1,2 +1,5 @@
 # bash scripts must keep Unix line endings or bash refuses to run them on Windows checkouts
 *.sh text eol=lf
+
+# PDFs are binary: never convert their line endings
+*.pdf binary
