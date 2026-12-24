@@ -29,7 +29,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, eta, feedback, fixes, sections, shelf, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, updater, version
+from . import audio, card, eta, feedback, fixbot, fixes, sections, shelf, songfixes, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, updater, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -3172,6 +3172,8 @@ def chart_notes(folder: str, request: Request):
     fixable = is_owner(request) and library.is_ours(f) and (f / "notes.mid").exists() and not (f / "notes.chart").exists()
     out = notes | {"artist": a, "title": t, "fixable": fixable}
     if fixable:  # check spots (chc.spots), and whether they're being found right now
+        a = fixbot.status(cfg)
+        out["claude"] = a["on"] and a["signed_in"]  # words typed about a section go to Claude
         out["spots"] = spots.load(f)
         heard = sections.heard(f)  # parts a section can be charted again for, and the named sections
         out["redo"] = {"parts": sorted(heard), "sections": sections.named_sections(f, next(iter(notes["parts"]), "guitar"))}
@@ -3216,6 +3218,85 @@ async def chart_fix(req: Request):
     return r | preview.notes(f)
 
 
+@app.get("/api/songfixes")
+def songfixes_list(request: Request, folder: str = ""):
+    """What was asked for that the app couldn't do by itself, with any answers: of one song, or all."""
+    require_owner(request)
+    return {"requests": [r for r in songfixes.requests() if not folder or Path(r["folder"]) == Path(folder)], "auto": fixbot.status(cfg)}
+
+
+@app.post("/api/songfixes")
+async def songfixes_ask(req: Request):
+    """Put a request on the list: {folder, part, text, from?, to?}. A time or section named in the
+    words wins over from and to; with neither it's about the whole song."""
+    require_owner(req)
+    b = await req.json()
+    f = our_song(b.get("folder", ""))
+    part, text = str(b.get("part", "")), str(b.get("text", "")).strip()[:600]
+    if part not in ("guitar", "bass", "drums"):
+        raise HTTPException(400, "Pick guitar, bass or drums")
+    if not text:
+        raise HTTPException(400, "Say what's off first")
+    try:
+        said = sections.understand(text, sections.named_sections(f, part))
+        t0 = float(said.get("from", b.get("from") or 0))
+        t1 = float(said.get("to", b.get("to") or 0)) or preview.notes(f)["length"]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Pick where the section starts and ends")
+    except FileNotFoundError as e:
+        raise HTTPException(400, str(e))
+    ini = tidy.read_ini(f)
+    row = {"folder": str(f), "title": ini.get("name", ""), "artist": ini.get("artist", ""), "part": part,
+           "from": round(t0, 2), "to": round(t1, 2), "text": text, "nudges": [], "step": 1,
+           "models": ini.get("chc_models", ""), "by": who(req), "later": [], "outcome": "sent"}
+    sections.log(row)
+    a = fixbot.status(cfg)
+    return {"ok": True, "id": songfixes.rid_of(row), "auto": a["on"] and a["signed_in"]}
+
+
+@app.post("/api/songfixes/auto")
+async def songfixes_auto(req: Request):
+    """Whether Claude Code on this PC starts on waiting requests by itself: {on}."""
+    require_owner(req)
+    cfg["fix_auto"] = bool((await req.json()).get("on"))
+    save_config(cfg)
+    return fixbot.status(cfg)
+
+
+@app.post("/api/songfixes/{rid}/undo")
+def songfixes_undo(rid: str, request: Request):
+    """Put back the chart from before a fix."""
+    require_owner(request)
+    try:
+        return fixbot.undo(rid, _fix_lock)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except fixes.Refused as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/songfixes/{rid}")
+async def songfixes_set(rid: str, req: Request):
+    """Close a request, put it back to waiting with what's still off, or say its fix sounds right
+    (then the models learn from it in full): {state: closed|waiting, more?} or {good: true}."""
+    require_owner(req)
+    b = await req.json()
+    state = str(b.get("state", ""))
+    if b.get("good"):
+        try:
+            if songfixes.get(rid)["state"] != "fixed":
+                raise HTTPException(409, "There's no fix here to confirm")
+            return songfixes.answer(rid, "fixed", good=True)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+    if state not in ("closed", "waiting"):
+        raise HTTPException(400, "Close it, or put it back to waiting")
+    try:
+        return songfixes.answer(rid, state, **({"more": str(b.get("more") or "").strip()[:600], "error": "", "tries": 0, "good": False} if state == "waiting" else {}))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
 @app.post("/api/chart/section")
 async def chart_section(req: Request):
     """Chart one stretch of a part again the way someone asked (chc.sections), as a proposal the
@@ -3247,11 +3328,11 @@ async def chart_section(req: Request):
     base = {"from": t0, "to": t1, "where": said.get("where", ""), "nudges": nudges, "step": step,
             "labels": [sections.NUDGES[n][0] for n in nudges]}
     if later:
-        base["later"] = f"{', '.join(later).capitalize()} can't be changed from here yet, so that part is saved for Claude to read."
+        base["later"] = f"{', '.join(later).capitalize()} can't be changed from here yet, so that part is saved on the song's page, under Something off."
     if not nudges:
         sections.log(row | {"nudges": nudges, "later": later, "outcome": "saved" if later else "not understood" if text.strip() else "nothing asked"})
         return base | {"change": None, "message": base.get("later") or (
-            "I couldn't turn that into a change, so it's saved for Claude to read. Try one of the buttons, or say it another way."
+            "I couldn't turn that into a change, so it's saved on the song's page, under Something off. You can also try one of the buttons, or say it another way."
             if text.strip() else "Say what's off, or pick one of the buttons.")}
     try:
         change = sections.propose(f, part, preview.notes(f)["parts"].get(part, []), t0, t1, nudges, step)
@@ -3431,6 +3512,7 @@ def serve(host="0.0.0.0", port=PORT):
     _uvicorn = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
     threading.Thread(target=game_scores_watch, daemon=True).start()  # only in the real server, not on import
     threading.Thread(target=hub_loop, daemon=True).start()
+    fixbot.start(cfg, _fix_lock)
     threading.Thread(target=update_loop, daemon=True).start()
     threading.Timer(8, updater.confirm).start()  # still up after 8 seconds: a just-installed update is good
     relay.start(cfg, port)  # connects only when the owner turned the relay on

@@ -10,7 +10,9 @@ starts that share of windows inside a solo, --onset adds a lane-free note-start 
 --down sets how coarse in time the recurrent layer runs. --tap adds a tap-note output (the real
 chart's tapped notes, data.taps). --part adds two outputs per bar: does the
 real chart play the chord part or the riff there (data.bar_parts). --init starts from another
-model's weights (new outputs start fresh), to fine-tune it rather than train from scratch."""
+model's weights (new outputs start fresh), to fine-tune it rather than train from scratch.
+With --data v3 the notes fixed in the app are always learned from too (train.fixes_set); --no-fixes
+leaves them out, to measure what they do."""
 import argparse
 import time
 from pathlib import Path
@@ -21,7 +23,7 @@ from torch import nn as tnn
 
 from chc import features
 from chc import nn as cnn
-from . import charts, data
+from . import charts, data, fixes_set
 
 WIN = 1024  # frames per training window (~12 s); overridden by --win
 FAST = 0.15  # seconds: notes closer than this to a neighbour count as a fast run (train.diagnose)
@@ -309,6 +311,7 @@ def main():
                     help="also learn, per bar, whether the real chart plays the chord part or the riff (needs --size)")
     ap.add_argument("--ext", choices=["mert", "mert_bass"], default=None,
                     help="also read what a pre-trained music model hears (train.mert_feats)")
+    ap.add_argument("--no-fixes", action="store_true", help="don't learn from the notes fixed in the app")
     ap.add_argument("--init", default=None, help="start from this model's weights (fine-tuning)")
     ap.add_argument("--index", default=None, help="another song list than the data layout's (train.rhythm)")
     ap.add_argument("--save-every", type=int, default=1000,
@@ -377,9 +380,23 @@ def main():
                           args.solo_frac, args.onset, args.pitch_aug, args.part, args.tap, ext_dm))
         weights.append(args.dm_frac if train_items else 1.0)
     weights = np.array(weights) / sum(weights)
+    if args.no_fixes or args.data != "v3" or args.kind not in fixes_set.KINDS:
+        print("fixes from the app: not used", flush=True)
+    elif args.ext:
+        print(f"fixes from the app: NOT USED, they have no {args.ext} inputs", flush=True)
+    else:
+        fixed, left = fixes_set.load(args.kind, index=index)
+        print(fixes_set.say(args.kind, fixed, left), flush=True)
+        if fixed:
+            bank = fixes_set.FixBank(args.kind, fixed, WIN, n_out, args.context, args.size, args.onset, args.pitch_aug, device)
+            share = bank.share(sum(len(f) for b in banks for f in b.feats.values()))
+            if share:
+                banks.append(bank)
+                weights = np.append(weights * (1 - share), share)
+                print(f"  {share:.2%} of training windows come from them", flush=True)
     rng = np.random.default_rng(0)
     if args.focus != 1.0 or args.solo_frac:
-        print(f"solo sections in {sum(len(b.solo_items) for b in banks)} training songs", flush=True)
+        print(f"solo sections in {sum(len(b.solo_items) for b in banks if isinstance(b, Bank))} training songs", flush=True)
     model = cnn.NoteNet(args.kind, args.hidden, n_out, args.context, args.down, args.layers, args.wide,
                         ext=ext_dim).to(device)
     model.tail = cnn.tail_of({"tap": args.tap, "part": args.part})

@@ -1095,6 +1095,15 @@ details.fold summary .bandlogo.tiny { margin-right: 4px; }
 .hw-note { display: flex; flex-direction: column; gap: 2px; }
 .hw-opts { gap: 6px; align-items: center; margin-top: 6px; }
 .hw-opts > .faint { min-width: 64px; }
+.fixbox textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 16px; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.fixbox { margin-bottom: 14px; }
+.fixbox[hidden], .fixbox [hidden] { display: none; }
+.fixreq { display: flex; flex-direction: column; gap: 8px; }
+#fxlist .fixreq { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+#fxall { margin-top: 12px; }
+.fixreq .said, .fixreq .answer { margin: 0; overflow-wrap: anywhere; }
+.fixreq .said { color: var(--muted, #b9b9d0); }
+.fixreq .answer { padding: 10px 12px; border-radius: 10px; background: rgba(var(--accent-rgb), .12); }
 .sec-said { font-size: 13px; color: var(--muted, #b9b9d0); }
 .hw-fix { max-height: 46vh; overflow-y: auto; }
 

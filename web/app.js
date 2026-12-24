@@ -1185,6 +1185,7 @@ async function openReview(folder, live = false) {
     </div>
     <div class="player" id="player" hidden><input type="range" id="lseek" min="0" max="1" step="0.1" value="0" aria-label="Position in the song"><span class="faint" id="ltime"></span></div>
     ${note ? `<p class="faint note">${note}</p>` : ""}
+    ${owner() && s.ours && !s.mine ? `<div class="card fixbox" id="fixbox" hidden></div>` : ""}
     <div class="card folds">
       <details class="fold" open><summary><h2>Song details</h2></summary>
         <div id="det"><div class="kv pairs">${[["Title", s.title], ["Artist", s.artist], ["Album", s.album], ["Year", s.year], ["Genre", s.genre], ["Charter", s.charter]]
@@ -1212,6 +1213,7 @@ async function openReview(folder, live = false) {
   if (stems.length) wireListen(dr, s);
   if (canFix) wireChecks(dr, s, findings, () => refreshAfter(s.folder));
   $("#watch", dr).onclick = () => openHighway(s);
+  if ($("#fixbox", dr)) fixBox($("#fixbox", dr), s);
   $("#heartbtn", dr).onclick = async (e) => {
     try {
       const b = e.currentTarget, r = await toggleHeart(s.folder);
@@ -1373,6 +1375,7 @@ async function renderLive() {
     const n = p.pc + p.deck + p.ch;
     return n ? `played ${n}×` : p.artist_plays ? `artist played ${p.artist_plays}×` : "never played";
   };
+  if (!$("#main .empty")) return;  // drawn again meanwhile
   $("#main").querySelector(".empty").outerHTML = `
     <div class="row wrap" style="margin-bottom:14px;gap:10px">
       <input id="lq" type="search" class="grow" placeholder="Search ${r.songs.length} songs by title, artist or album" value="${esc(liveQuery)}" style="min-width:200px">
@@ -1450,12 +1453,135 @@ function wireFolder(load) {
 
 function renderLibrary() {
   page("Tidy", "Keep your songs tidy and up to date.", `
-    <div class="tabs subtabs" style="margin-bottom:14px;flex-wrap:wrap">${[["update", "Update charts"], ["tidy", "Tidy names"], ["dupes", "Duplicates"], ["shelf", "Shelf"]].map(([k, l]) =>
+    <div class="tabs subtabs" style="margin-bottom:14px;flex-wrap:wrap">${[["update", "Update charts"], ["tidy", "Tidy names"], ["dupes", "Duplicates"], ["shelf", "Shelf"], ["fixes", "Song fixes"]].map(([k, l]) =>
       `<button class="${libTab === k ? "on" : ""}" data-lib="${k}">${l}</button>`).join("")}</div>
     <div id="lib"></div>`);
   $$("[data-lib]").forEach((b) => b.onclick = () => { libTab = b.dataset.lib; renderLibrary(); });
-  ({ update: libUpdate, tidy: libTidy, dupes: libDupes, shelf: libShelf })[libTab]();
+  ({ update: libUpdate, tidy: libTidy, dupes: libDupes, shelf: libShelf, fixes: libFixes })[libTab]();
 }
+
+// ---------- song fixes: say what's off with a chart, and Claude fixes it (chc/songfixes.py, chc/fixbot.py) ----------
+// The box and its answers are on the song's own page (fixBox) and in the chart view; Tidy > Song fixes lists them all.
+const FIX_STATE = { waiting: ["yellow", "Waiting"], working: ["accent", "Working on it"], undone: ["", "Undone"], fixed: ["green", "Fixed"], cant: ["red", "Not changed"], closed: ["", "Closed"] };
+const fixBusy = (r) => r.state === "waiting" || r.state === "working";
+const fixNote = (r, auto) => r.state === "working" ? "Claude is measuring the recording and fixing the chart. This can take a few minutes."
+  : r.state !== "waiting" ? "" : r.error ? `Couldn't start: ${r.error}. It tries again later.` : !auto.on ? "Turn on Claude under Songs, Tidy, Song fixes to have this worked on."
+  : !auto.signed_in ? "Waiting for Claude Code to be signed in on the PC." : auto.resting ? "That's the most for one day. It carries on tomorrow." : "Up next. It waits while a game is on.";
+function fixCardHTML(r, auto, named) {
+  const [cc, ct] = FIX_STATE[r.state] || ["", r.state], whole = r.from < 1 && r.to - r.from > 60, note = fixNote(r, auto);
+  const about = `${esc(r.part)}${whole ? "" : ` · ${mmss(r.from) || "0:00"}–${mmss(r.to)}`} · ${since(r.at)}`;
+  return `<div class="fixreq"><div class="row spread" style="gap:10px"><div class="grow" style="min-width:0">${named ? `<b class="ellipsis" style="display:block">${esc(r.title || "A song")}</b>` : ""}
+      <div class="faint">${named && r.artist ? `${esc(r.artist)} · ` : ""}${about}</div></div><span class="chip ${cc}">${r.state === "working" ? `<span class="spinner"></span> ` : ""}${ct}</span></div>
+    <p class="said">${esc(r.text)}</p>${r.more ? `<p class="said">${esc(r.more)}</p>` : ""}
+    ${r.reply && !fixBusy(r) ? `<div class="answer">${esc(r.reply)}${r.change && r.state === "fixed" ? `<div class="faint">${esc(r.change)}</div>` : ""}</div>` : ""}
+    ${note ? `<div class="faint">${esc(note)}</div>` : ""}
+    <div class="row wrap" style="gap:8px">${!r.here ? `<span class="faint">This song has moved or gone.</span>`
+      : `${named || r.state === "fixed" ? `<button class="btn small" data-fxopen="${r.id}">${r.state === "fixed" ? "See it" : "Open the chart"}</button>` : ""}${(r.state === "fixed" || r.state === "cant") && r.backup ? `<button class="btn small" data-fxundo="${r.id}">${r.state === "fixed" ? "Undo" : "Undo the earlier fix"}</button>` : ""}`}
+      ${fixBusy(r) ? `<button class="btn small" data-fxset="${r.id}">Never mind</button>` : r.here ? `<button class="btn small" data-fxagain="${r.id}">${r.state === "fixed" ? "Still not right" : "Ask again"}</button>` : ""}
+      ${r.state === "fixed" && r.here ? (r.good ? `<span class="faint">Sounds right. RockWizard learns from it.</span>` : `<button class="btn small" data-fxgood="${r.id}" title="RockWizard learns more from fixes you've confirmed">Sounds right</button>`) : ""}</div></div>`;
+}
+function wireFixCards(root, list, redraw, again) {
+  const by = (id) => list.find((r) => r.id === id);
+  const act = (b, f) => async () => { b.disabled = true; try { await f(); } catch (e) { toast(e.message); } redraw(); };
+  $$("[data-fxopen]", root).forEach((b) => b.onclick = () => { const r = by(b.dataset.fxopen); openHighway({ folder: r.folder, title: r.title, artist: r.artist }, { part: r.part, from: r.from, to: r.to }); });
+  $$("[data-fxundo]", root).forEach((b) => b.onclick = act(b, async () => { await post(`/api/songfixes/${b.dataset.fxundo}/undo`, {}); toast("The old chart is back"); }));
+  $$("[data-fxset]", root).forEach((b) => b.onclick = act(b, () => post("/api/songfixes/" + b.dataset.fxset, { state: "closed" })));
+  $$("[data-fxgood]", root).forEach((b) => b.onclick = act(b, async () => { await post("/api/songfixes/" + b.dataset.fxgood, { good: true }); toast("Thanks. The next models learn from it"); }));
+  $$("[data-fxagain]", root).forEach((b) => b.onclick = () => again(by(b.dataset.fxagain)));
+}
+// after something is sent: look in on it until it's answered, tell whoever is showing it, and say so anywhere in the app
+const fixWatching = new Set(), fixSeen = new Set();  // request ids; functions called with the new list
+let fixTicking = false;
+async function fixWatch(id) {
+  if (id) fixWatching.add(id);
+  if (fixTicking) return;
+  fixTicking = true;
+  while (fixWatching.size) {
+    await new Promise((r) => setTimeout(r, 3000));
+    let got;
+    try { got = await api("/api/songfixes"); } catch (e) { continue; }  // server busy or restarting
+    for (const w of [...fixWatching]) {
+      const r = got.requests.find((x) => x.id === w);
+      if (r && fixBusy(r)) continue;
+      fixWatching.delete(w);
+      if (r && (r.state === "fixed" || r.state === "cant")) toast(`${r.title}, ${r.part}: ${r.state === "fixed" ? "fixed" : "left as it was. The song's page says why"}`);
+    }
+    for (const f of [...fixSeen]) f(got);
+  }
+  fixTicking = false;
+}
+const FIX_WORDS = [["drums", /drum|snare|kick|cymbal|hi-?hat|\btoms?\b|shaker|tamb|crash|\bride\b|\bpads?\b/i], ["bass", /\bbass(?!\s*(?:drum|pedal))/i], ["guitar", /guitar|riff|solo|strum|hopo|hammer|chord/i]];
+// the box on a song's page: what's off, for which part, and what became of it
+async function fixBox(box, s) {
+  let got;
+  try { got = await api("/api/songfixes?" + qs({ folder: s.folder })); } catch (e) { return; }
+  if (!box.isConnected || (!got.auto.installed && !got.requests.length)) return;  // no Claude Code on this PC: nothing to offer
+  const parts = ["guitar", "bass", "drums"].filter((k) => s.tiers[k] !== "-1");
+  let part = parts.length === 1 ? parts[0] : "", chosen = false, again = null, all = false;
+  box.hidden = false;
+  box.innerHTML = `<h2>Something off?</h2>
+    <textarea id="fxtext" rows="2" maxlength="600" aria-label="What's off with this chart"></textarea>
+    <div class="row wrap" style="gap:6px"><span class="row wrap" id="fxparts" style="gap:6px">${parts.map((k) => `<button class="chipbtn" data-fxpart="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}</span><span class="grow"></span>
+      <button class="btn small" id="fxcancel" hidden>Cancel</button><button class="btn small primary" id="fxsend">Fix it</button></div>
+    <div id="fxlist"></div>`;
+  const tx = $("#fxtext", box), pick = () => $$("[data-fxpart]", box).forEach((b) => { b.classList.toggle("on", b.dataset.fxpart === part); b.disabled = !!again; });
+  const mode = (r) => {
+    again = r; $("#fxcancel", box).hidden = !r; if (r) part = r.part;
+    tx.placeholder = r ? "What's still off?" : "Say it like you'd tell a friend: the shaker is on red with the snare, or the solo at 2:10 has too many notes";
+    pick(); if (r) { tx.value = ""; tx.focus(); }
+  };
+  const draw = () => {
+    const l = $("#fxlist", box), shown = all ? got.requests : got.requests.filter((r) => fixBusy(r)).concat(got.requests.filter((r) => !fixBusy(r) && r.state !== "closed")).slice(0, 2);
+    l.innerHTML = shown.map((r) => fixCardHTML(r, got.auto, false)).join("") + (got.requests.length > shown.length ? `<button class="btn small" id="fxall">Earlier ones (${got.requests.length - shown.length})</button>` : "");
+    wireFixCards(l, got.requests, load, mode);
+    if ($("#fxall", l)) $("#fxall", l).onclick = () => { all = true; draw(); };
+  };
+  const load = async () => {
+    try { got = await api("/api/songfixes?" + qs({ folder: s.folder })); } catch (e) { return; }
+    if (box.isConnected) { draw(); got.requests.filter(fixBusy).forEach((r) => fixWatch(r.id)); }
+  };
+  const seen = () => { if (box.isConnected) load(); else fixSeen.delete(seen); };
+  fixSeen.add(seen);
+  tx.oninput = () => { if (chosen || again) return; const w = FIX_WORDS.find(([k, re]) => parts.includes(k) && re.test(tx.value)); part = w ? w[0] : parts.length === 1 ? parts[0] : ""; pick(); };
+  $$("[data-fxpart]", box).forEach((b) => b.onclick = () => { part = b.dataset.fxpart; chosen = true; pick(); });
+  $("#fxcancel", box).onclick = () => mode(null);
+  $("#fxsend", box).onclick = async (e) => {
+    const text = tx.value.trim(), b = e.currentTarget;
+    if (!text) { toast(again ? "Say what's still off first" : "Say what's off first"); tx.focus(); return; }
+    if (!part) { toast("Pick guitar, bass or drums"); return; }
+    b.disabled = true;
+    try {
+      const id = again ? (await post("/api/songfixes/" + again.id, { state: "waiting", more: text })).id : (await post("/api/songfixes", { folder: s.folder, part, text })).id;
+      tx.value = ""; chosen = false; if (parts.length > 1) part = ""; mode(null); await load(); fixWatch(id);
+    } catch (err) { toast(err.message); }
+    b.disabled = false;
+  };
+  mode(null); draw(); got.requests.filter(fixBusy).forEach((r) => fixWatch(r.id));
+}
+async function libFixes() {
+  if (!$("#lib [data-fxauto]")) $("#lib").innerHTML = `<div class="card empty"><span class="spinner"></span></div>`;
+  let list, auto;
+  try { ({ requests: list, auto } = await api("/api/songfixes")); } catch (e) { $("#lib").innerHTML = `<p class="chip red">${esc(e.message)}</p>`; return; }
+  if (view() !== "library" || libTab !== "fixes") return;
+  $("#lib").innerHTML = `<p class="muted" style="margin-top:0">Every fix you've asked for. To ask for one, open a song and use "Something off?".</p>
+    <div class="card" style="margin-bottom:14px"><label class="item check" style="padding:0"><input type="checkbox" data-fxauto ${auto.on ? "checked" : ""}${auto.installed ? "" : " disabled"}>
+      <span class="grow">Let Claude fix these on its own<span class="faint" style="display:block">${!auto.installed ? "Needs Claude Code installed on this PC."
+        : !auto.signed_in ? "Claude Code isn't signed in on this PC yet, so requests are waiting."
+        : auto.resting ? "That's the most for one day. It carries on tomorrow."
+        : "Starts by itself on this PC, not during a game, and uses your Claude plan. The old chart is always backed up."}</span></span></label></div>
+    ${list.length ? `<div class="stack">${list.map((r) => `<div class="card">${fixCardHTML(r, auto, true)}</div>`).join("")}</div>` : `<div class="card empty">Nothing here yet.</div>`}`;
+  const again = async (r) => {
+    const more = (prompt("What's still off?", "") || "").trim();
+    if (!more) return;
+    try { await post("/api/songfixes/" + r.id, { state: "waiting", more }); fixWatch(r.id); } catch (e) { toast(e.message); }
+    libFixes();
+  };
+  wireFixCards($("#lib"), list, libFixes, again);
+  $("#lib [data-fxauto]").onchange = async (e) => { try { await post("/api/songfixes/auto", { on: e.target.checked }); } catch (err) { toast(err.message); } libFixes(); };
+  if (!fixSeen.has(fixListSeen)) fixSeen.add(fixListSeen);
+  list.filter(fixBusy).forEach((r) => fixWatch(r.id));
+}
+const fixListSeen = () => { if (view() === "library" && libTab === "fixes" && !hw) libFixes(); };
 
 // ---------- the shelf: songs kept for training but out of the game ----------
 // one song, at once (the callers offer Undo): its new folder, or null when it couldn't move
@@ -4013,6 +4139,8 @@ async function openHighway(s, show) {
     const hold = named.find((x) => x.from <= t + 0.5 && t + 0.5 < x.to);
     st.sec = { from: hold ? hold.from : Math.max(0, t), to: hold ? hold.to : Math.min(len, t + 12), text: "", picked: new Set(),
       step: 1, nudges: [], applied: false, said: "", where: hold ? hold.name : "" };
+    st.sec.near = { from: st.sec.from, to: st.sec.to };
+    if (data.claude) Object.assign(st.sec, { whole: true, from: 0, to: len, where: "" });  // the whole song until a stretch is marked
     st.sel = null; st.check = null; fixBar();
   };
   const secApply = (r) => {  // the proposal in place of the old notes, as one undo step
@@ -4035,12 +4163,17 @@ async function openHighway(s, show) {
   const secTry = async (step) => {
     const sec = st.sec; if (!sec) return;
     const text = ($("#sectext", bar) || { value: sec.text }).value; sec.text = text;
+    if (data.claude && !step && text.trim()) {
+      const quick = SEC_NUDGES.filter(([k]) => sec.picked.has(k)).map(([, label]) => label).join(", ");
+      sec.text = [text.trim(), quick].filter(Boolean).join(". ");
+      return secAsk();
+    }
     sec.busy = true; fixBar();
     let r;
     try { r = await post("/api/chart/section", { folder: s.folder, part: st.part, from: sec.from, to: sec.to, text, nudges: [...sec.picked], step: step || undefined }); }
     catch (e) { sec.busy = false; toast(e.message); fixBar(); return; }
     if (st.sec !== sec) return;
-    sec.busy = false; sec.from = r.from; sec.to = r.to; sec.step = r.step; sec.nudges = r.nudges || [];
+    sec.busy = false; if (r.from !== sec.from || r.to !== sec.to) sec.whole = false; sec.from = r.from; sec.to = r.to; sec.step = r.step; sec.nudges = r.nudges || [];
     if (r.where) sec.where = r.where;
     sec.listen = !!r.listen;
     if (r.listen) { sec.said = "RockWizard needs to listen to this song again first (a minute or two). Then try again."; fixBar(); return; }
@@ -4049,6 +4182,38 @@ async function openHighway(s, show) {
     const ch = r.change, moved = ch.before === ch.after ? `${ch.remove.length} note${ch.remove.length === 1 ? "" : "s"} changed` : `${ch.before} → ${ch.after} notes`;
     sec.said = `${r.labels.join(" + ")}${r.step > 1 ? ` (×${r.step})` : ""}: ${moved}.` + (ch.remove.length || ch.add.length ? " Play to hear it." : " Nothing needed changing there; try More.") + (r.later ? " " + r.later : "");
     goTo(sec.from - 1); fixBar();
+  };
+  // words go to Claude when it's on (the quick picks alone are RockWizard's own, at once); the answer comes back here
+  const secAsk = async (again) => {
+    const sec = st.sec, text = sec.text.trim();
+    if (!text) { toast("Say what's still off first"); return; }
+    if (st.fix[st.part].size && !sec.applied) { toast("Save or undo your own fixes first"); return; }
+    if (sec.applied) { undo(); sec.applied = false; }
+    sec.busy = true; fixBar();
+    try {
+      const id = again ? (await post("/api/songfixes/" + again, { state: "waiting", more: text })).id
+        : (await post("/api/songfixes", { folder: s.folder, part: st.part, text, ...(!sec.whole ? { from: sec.from, to: sec.to }
+          : /\b(?:here|this (?:part|section|bit|riff|solo|fill|spot))\b/i.test(text) ? sec.near : {}) })).id;
+      sec.ask = { id, part: st.part, state: "waiting" }; sec.said = ""; sec.text = ""; fixSeen.add(secSeen); fixWatch(id);
+    } catch (e) { toast(e.message); }
+    sec.busy = false; fixBar();
+  };
+  const secSeen = async (got) => {
+    if (hw !== st) { fixSeen.delete(secSeen); return; }
+    const sec = st.sec, r = sec && sec.ask && got.requests.find((x) => x.id === sec.ask.id);
+    if (!r || r.state === sec.ask.state) return;
+    sec.ask = { ...r, note: fixNote(r, got.auto) };
+    if (r.state === "fixed") await secReload(r.part);
+    if (hw === st) fixBar();
+  };
+  const secReload = async (k) => {  // the chart as it is on disk now
+    try {
+      const d = await api("/api/chart?" + qs({ folder: s.folder }));
+      if (hw !== st) return;
+      data.hopo = d.hopo || data.hopo; data.beats = d.beats || data.beats; data.parts[k] = d.parts[k] || []; mark(k);
+      st.fix[k] = new Map(); st.undo = st.undo.filter((u) => u.part !== k); st.sel = null;
+      if (st.part === k) setPart(k);
+    } catch (e) { toast(e.message); }
   };
   const secClose = (keep) => {
     if (!keep && st.sec && st.sec.applied) undo();
@@ -4181,11 +4346,29 @@ async function openHighway(s, show) {
     const fixWord = (k) => (k === 1 ? "fix" : "fixes"), checkWord = (k) => (k === 1 ? "check" : "checks");
     const saveLabel = nf && nc ? `Save ${nf} ${fixWord(nf)}, ${nc} ${checkWord(nc)}` : nf ? `Save ${nf} ${fixWord(nf)}` : `Save ${nc} ${checkWord(nc)}`;
     const sec = st.sec;
+    if (sec && sec.ask) {  // sent to Claude: how it's going, then the answer
+      const r = sec.ask, busy = fixBusy(r);
+      bar.innerHTML = `<div class="hw-sec"><div class="row wrap" style="gap:8px">${busy ? `<span class="spinner"></span>` : ""}<b>${busy ? "Claude is on it" : r.state === "fixed" ? "Fixed. Play it to hear" : r.state === "cant" ? "The chart was left as it was" : "Called off"}</b></div>
+        <div class="sec-said">${esc(busy ? r.note || "This can take a few minutes. You can keep watching, or close this: the answer is on the song's page too." : r.reply || "")}${r.change && r.state === "fixed" ? `<div class="faint">${esc(r.change)}</div>` : ""}</div>
+        ${busy ? "" : `<textarea id="sectext" rows="1" maxlength="600" placeholder="What's still off?">${esc(sec.text)}</textarea>`}
+        <div class="row wrap" style="gap:8px"><span class="grow"></span>${busy ? "" : `${r.state === "fixed" && r.backup ? `<button class="btn small" id="secback">Undo</button>` : ""}<button class="btn small" id="secmore2">Still not right</button>`}
+          <button class="btn small primary" id="secok">${busy ? "Hide" : "Done"}</button></div></div>`;
+      const tx = $("#sectext", bar); if (tx) tx.oninput = () => { sec.text = tx.value; };
+      $("#secok", bar).onclick = () => { st.sec = null; fixBar(); };
+      const again = $("#secmore2", bar), back = $("#secback", bar);
+      if (again) again.onclick = () => secAsk(r.id);
+      if (back) back.onclick = async () => {
+        back.disabled = true;
+        try { await post(`/api/songfixes/${r.id}/undo`, {}); await secReload(r.part); toast("The old chart is back"); st.sec = null; } catch (e) { toast(e.message); }
+        fixBar();
+      };
+      return;
+    }
     if (sec) {
       const named = (data.redo && data.redo.sections) || [];
       const offer = SEC_NUDGES.filter(([k]) => !drumsNow() || SEC_DRUMS.has(k));
       bar.innerHTML = `<div class="hw-sec">
-        <div class="row wrap" style="gap:8px"><b>What's off in this section?</b><span class="faint">${esc(sec.where ? sec.where + " · " : "")}${mmss(sec.from)}–${mmss(sec.to)} · ${esc(st.part)}</span><span class="grow"></span>
+        <div class="row wrap" style="gap:8px"><b>${sec.whole ? "What's off?" : "What's off in this section?"}</b><span class="faint">${sec.whole ? "Whole song" : `${esc(sec.where ? sec.where + " · " : "")}${mmss(sec.from) || "0:00"}–${mmss(sec.to)}`} · ${esc(st.part)}</span><span class="grow"></span>
           <button class="btn small" id="secA" title="Start the section where the highway is now">Start here</button>
           <button class="btn small" id="secB" title="End the section where the highway is now">End here</button>
           ${named.length ? `<select id="secname" aria-label="A named section"><option value="">Pick a section…</option>${named.map((x, i) => `<option value="${i}">${esc(x.name)} (${mmss(x.from)})</option>`).join("")}</select>` : ""}</div>
@@ -4197,17 +4380,17 @@ async function openHighway(s, show) {
           ${sec.applied ? `<button class="btn small" id="secless"${sec.step > 1 ? "" : " disabled"}>Less</button><button class="btn small" id="secmore"${sec.step < 4 ? "" : " disabled"}>More</button>` : ""}
           <button class="btn small" id="secx">${sec.applied ? "Undo it" : "Cancel"}</button>
           ${sec.applied ? `<button class="btn small" id="secdone">Done</button>` : ""}
-          <button class="btn small primary" id="secgo2"${sec.busy ? " disabled" : ""}>${sec.busy ? "Working…" : sec.applied ? "Try again" : "Try it"}</button></div></div>
+          <button class="btn small primary" id="secgo2"${sec.busy ? " disabled" : ""}>${sec.busy ? "Working…" : "Fix it"}</button></div></div>
         <div class="row" style="gap:8px;margin-left:auto">${count ? `<button class="btn small primary" id="fxsave">${saveLabel}</button>` : ""}</div>`;
       const keepText = () => { const tx = $("#sectext", bar); if (tx) sec.text = tx.value; };
       $$("[data-nudge]", bar).forEach((b) => b.onclick = () => { keepText(); const k = b.dataset.nudge; sec.picked.has(k) ? sec.picked.delete(k) : sec.picked.add(k); fixBar(); });
       const tx = $("#sectext", bar);
       if (tx) tx.oninput = () => { sec.text = tx.value; };  // kept as you type, so a redraw of this panel (play, pause, a finished check) can't lose it
       const on2 = (id, f) => { const b = $(id, bar); if (b) b.onclick = f; };
-      on2("#secA", () => { keepText(); sec.from = now(); if (sec.to <= sec.from) sec.to = Math.min(len, sec.from + 12); sec.where = ""; fixBar(); });
-      on2("#secB", () => { keepText(); sec.to = now(); if (sec.to <= sec.from) sec.from = Math.max(0, sec.to - 12); sec.where = ""; fixBar(); });
+      on2("#secA", () => { keepText(); sec.from = now(); if (sec.whole) { sec.whole = false; sec.to = Math.min(len, sec.from + 12); } if (sec.to <= sec.from) sec.to = Math.min(len, sec.from + 12); sec.where = ""; fixBar(); });
+      on2("#secB", () => { keepText(); sec.to = now(); if (sec.whole) { sec.whole = false; sec.from = Math.max(0, sec.to - 12); } if (sec.to <= sec.from) sec.from = Math.max(0, sec.to - 12); sec.where = ""; fixBar(); });
       const pick = $("#secname", bar);
-      if (pick) pick.onchange = () => { keepText(); const x = named[Number(pick.value)]; if (x) { sec.from = x.from; sec.to = x.to; sec.where = x.name; goTo(x.from - 1); } fixBar(); };
+      if (pick) pick.onchange = () => { keepText(); const x = named[Number(pick.value)]; if (x) { sec.whole = false; sec.from = x.from; sec.to = x.to; sec.where = x.name; goTo(x.from - 1); } fixBar(); };
       on2("#secgo2", () => secTry());
       on2("#secmore", () => secTry(sec.step + 1));
       on2("#secless", () => secTry(sec.step - 1));
@@ -4217,7 +4400,7 @@ async function openHighway(s, show) {
       on2("#fxsave", save);
       return;
     }
-    const secBtn = !st.check && !st.playing && data.redo ? `<button class="btn small" id="secgo" title="Say what's off in a stretch of the song, and it's charted again that way">Describe a section</button>` : "";
+    const secBtn = !st.check && !st.playing && data.redo ? `<button class="btn small" id="secgo" title="Say what's off in a stretch of the song, and it's charted again that way">Something off?</button>` : "";
     bar.innerHTML = `${banner}` + (st.playing && !count && !st.check ? `<span class="faint">Pause to fix notes.</span>`
       : `${n && !st.playing ? `<div class="hw-note"><div class="row wrap" style="gap:6px">${keys.map(([name, c], i) => `<button class="lanebtn${n[1] & (1 << bit(i)) ? " on" : ""}" data-lane="${i}" style="--c:${c}" title="${name} (${i + 1})">${name}</button>`).join("")}
           <button class="btn small" id="fxdel" title="Delete">Delete</button></div>${drumsNow() ? "" : noteOpts(n)}</div>`

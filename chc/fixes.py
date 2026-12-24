@@ -27,8 +27,9 @@ and checked before it replaces it. The chart then differs from the kept original
 counts it as changed by hand (library.hand_edited) and Update charts leaves it alone.
 
 Every fix and check is appended to data/fixes.jsonl with the model that made the part, so the
-models can learn from them later. Only those moments, which a person looked at, may become training
-data: the rest of RockWizard's own charts never is."""
+models learn from them (train.fixes_set). Song fixes someone asked for (chc.fixbot) are there too,
+with the request they answer ("req"), and count for as long as that fix stands. Only those moments
+may become training data: the rest of RockWizard's own charts never is."""
 import json
 import time
 from pathlib import Path
@@ -185,9 +186,10 @@ def _with_expert(track, name: str, expert: dict, drums: bool, opens: bool, toms=
     return tr
 
 
-def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True) -> dict:
+def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True, req: str = "") -> dict:
     """Make the fixes and save the chart. Returns {"fixes": how many, "backup": folder}.
-    record=False for fixes nobody looked at (a check's suggested fix): they stay out of
+    req: the song fix request this answers, if any (chc.songfixes).
+    record=False for fixes nobody asked for or looked at (a check's suggested fix): they stay out of
     data/fixes.jsonl, so they can never become training data. An "add" may say how long the note
     is held ("hold", seconds) and, on drums, which of its lanes are toms ("toms", a mask)."""
     folder = Path(folder)
@@ -266,7 +268,12 @@ def apply(folder: Path, inst: str, edits: list, by: str, record: bool = True) ->
         _no_overlap(expert)
     saved = _save(folder, mid, track, name, inst, expert, drums, opens, tm, toms, forces) if edits else None
     if record:
-        _log(folder, inst, by, log)
+        if drums:  # a yellow, blue or green hit is a tom only where the chart marks it as one
+            marks = _tom_marks(track)
+            for row in log:
+                row["toms"] = sum(1 << lane for lane, note in chart.TOM_MARK.items() if row["after"] & (1 << lane)
+                                  and ((row["tick"], lane) in toms or any(a <= row["tick"] < b for a, b in marks[note])))
+        _log(folder, inst, by, log, req)
     return {"fixes": len(edits), "checked": len(oks), "backup": str(saved) if saved else ""}
 
 
@@ -298,13 +305,42 @@ def _save(folder: Path, mid, track, name: str, inst: str, expert: dict, drums: b
     return saved
 
 
-def _log(folder: Path, inst: str, by: str, log: list) -> None:
+def _tom_marks(track) -> dict:
+    """{marker note: [(start tick, end tick)]} of a drum part's tom markers."""
+    out, on, tick = {n: [] for n in chart.TOM_MARK.values()}, {}, 0
+    for m in track:
+        tick += m.time
+        if m.type in ("note_on", "note_off") and m.note in out:
+            if m.type == "note_on" and m.velocity:
+                on.setdefault(m.note, tick)
+            elif m.note in on:
+                a = on.pop(m.note)
+                out[m.note].append((a, max(tick, a + 1)))
+    return out
+
+
+def log_undone(req: str) -> None:
+    """A song fix was undone: what it changed isn't training data any more."""
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": round(time.time(), 1), "op": "undone", "req": req}) + "\n")
+
+
+def _audio_size(folder: Path, inst: str) -> int:
+    """Size of the audio the part was charted from, to tell later whether it was replaced."""
+    names = [inst] if inst != "drums" or list(folder.glob("drums.*")) else [f"drums_{i}" for i in range(1, 5)]
+    return sum(p.stat().st_size for n in names for p in sorted(folder.glob(f"{n}.*"))[:1])
+
+
+def _log(folder: Path, inst: str, by: str, log: list, req: str = "") -> None:
     drums = inst == "drums"
     ini = tidy.read_ini(folder)
     models = dict(x.split(":", 1) for x in ini.get("chc_models", "").split() if ":" in x)
     head = {"t": round(time.time(), 1), "folder": folder.name, "artist": ini.get("artist", ""), "title": ini.get("name", ""),
             "part": inst, "model": models.get(inst, ""), "engine": ini.get("chc_engine", ""),
-            "stems": ini.get("chc_bass_stems" if inst == "bass" else "chc_stems", "") if not drums else "", "by": by}
+            "stems": ini.get("chc_bass_stems" if inst == "bass" else "chc_stems", "") if not drums else "", "by": by, "audio": _audio_size(folder, inst)}
+    if req:
+        head["req"] = req
     LOG.parent.mkdir(parents=True, exist_ok=True)
     with LOG.open("a", encoding="utf-8") as f:
         for row in log:
