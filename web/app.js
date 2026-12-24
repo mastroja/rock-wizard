@@ -2216,6 +2216,10 @@ async function renderSettings() {
       ${field("yarg_exe", "YARG", "YARG.exe, for Play in YARG. The YARC Launcher keeps it in its download folder, under YARG Installs\\…\\installation.", "file")}
       ${field("clonehero_exe", "Clone Hero", "Clone Hero.exe, if you play Clone Hero.", "file")}
       ${field("moonscraper_exe", "Moonscraper", "Moonscraper Chart Editor.exe, for Open in Moonscraper.", "file")}
+      <h3 style="margin:20px 0 0">Stage characters <span class="chip">Beta</span></h3>
+      <p class="faint" style="margin:4px 0 0">Both are needed to turn a VRM model into a YARG character.</p>
+      ${field("unity_exe", "Unity editor", "Unity.exe, version 6000.3.5f2 with Mac Build Support.", "file")}
+      ${field("yarg_project", "YARG source folder", "A copy of YARG's source code (its dev branch), with its packages restored.")}
       <button class="btn primary" id="save" style="margin-top:16px">Save</button></div>
     <div class="card" data-stab="advanced"><h2>Learned from your ratings</h2><p class="faint" style="margin-top:0">New charts adjust once two charts agree. A new model starts fresh.</p><div id="learned"><span class="spinner"></span></div></div>
     <details class="card fold" id="boardcard" data-stab="advanced"><summary><h2>Model scoreboard</h2></summary>
@@ -2292,7 +2296,7 @@ async function renderSettings() {
     if (v) $("#" + b.dataset.pick).value = v;
   });
   $("#save").onclick = async () => {
-    const body = {}; ["songs_dir", "live_dir", "charter", "yarg_exe", "clonehero_exe", "moonscraper_exe"].forEach((k) => body[k] = $("#" + k).value);
+    const body = {}; ["songs_dir", "live_dir", "charter", "yarg_exe", "clonehero_exe", "moonscraper_exe", "unity_exe", "yarg_project"].forEach((k) => body[k] = $("#" + k).value);
     Object.assign(S.settings, await post("/api/settings", body)); toast("Saved");
   };
   $("#dl").onclick = async () => { $("#dlmsg").textContent = "Updating…"; const r = await post("/api/downloader/update"); $("#dlmsg").textContent = r.message; };
@@ -3135,6 +3139,7 @@ function lookHTML(p) {
       <label class="field" style="margin-top:16px">Your colour <span class="faint">on your name and on songs you add</span></label>
       <div class="swatches">${(S.me.colors || []).map((c) => `<button class="swatch${c === S.me.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Use this colour"></button>`).join("")}</div>
       ${owner() ? "" : `<label class="field" style="margin-top:16px">Your name</label><div class="row" style="gap:10px;align-items:center"><b>${esc(p.name)}</b><button class="btn small" id="rename">Change name</button></div>`}</div>
+    <div class="card" id="stagecard"><h2>Stage character <span class="chip">Beta</span></h2><span class="spinner"></span></div>
     ${S.me.visiting ? `<div class="card"><h2>Home base</h2><p class="muted" style="margin:0">You're using ${esc(S.me.visiting.host)}'s RockWizard, so it wears their theme and home line. Pick yours on your own RockWizard.</p></div>` : `<div class="card"><h2>Home base</h2>
       <p class="faint" style="margin-top:0">Your theme changes the whole app for you, on every phone or PC you're signed in on. Friends see it on your profile.</p>
       <label class="faint" for="hbtext" style="font-size:13px">The line under the logo</label>
@@ -3151,8 +3156,53 @@ function accountHTML() {
     <div class="card"><h2>Put RockWizard on your home screen</h2>
       <p class="faint" style="margin-top:0">${standalone() ? "You're already using it from your home screen." : "It opens full screen with its own icon, like any other app."}</p>${HOME_STEPS}</div>`;
 }
+// Your own 3D character in YARG (chc.stage): upload a VRM, the host PC converts it, then put it in the game
+let stageTimer;
+async function stageCard() {
+  clearTimeout(stageTimer);
+  let c;
+  try { c = await api("/api/me/character"); }
+  catch (e) { const b = $("#stagecard"); if (b) b.innerHTML = `<h2>Stage character <span class="chip">Beta</span></h2><span class="chip red">${esc(e.message)}</span>`; return; }
+  const box = $("#stagecard"); if (!box) return;  // moved to another page
+  const r = c.character, busy = r && (r.state === "queued" || r.state === "converting");
+  const status = !r ? "" : busy ? `<span class="spinner"></span> ${r.state === "queued" ? "Waiting its turn" : "Converting. The first one can take several minutes."}`
+    : r.state === "failed" ? `<span class="chip red">${esc(r.error)}</span>`
+    : c.installed ? `<span class="chip green">On your YARG profile</span>` : `<span class="chip">Ready</span>`;
+  const upload = c.ready_to_convert ? `<label class="btn small${r ? "" : " primary"}">${r ? "Use another model" : "Upload a VRM model"}<input type="file" id="stagefile" accept=".vrm" hidden></label>` : "";
+  box.innerHTML = `<h2>Stage character <span class="chip">Beta</span></h2>
+    <p class="faint" style="margin-top:0">Be on stage as yourself in YARG Nightly when you play guitar or bass, or sing. Make a character in VRoid Studio (free) and export it as VRM1.0.</p>
+    ${r ? `<div class="row" style="gap:14px;align-items:center;margin-bottom:12px">
+        ${r.picture ? `<img src="/api/character/picture?${qs({ name: c.name, v: r.added })}" alt="" style="width:88px;height:88px;border-radius:14px;object-fit:cover">` : ""}
+        <div class="grow" style="min-width:0"><b>${esc(r.title || "Your character")}</b><div style="margin-top:6px">${status}</div></div></div>` : ""}
+    ${c.ready_to_convert ? "" : `<p class="faint">${owner() ? "Set the Unity editor and YARG source folder in Settings, Games, to convert characters." : "The host's PC isn't set up to convert characters yet."}</p>`}
+    ${r && r.state === "ready" && !c.profiles ? `<p class="faint">No YARG Nightly profile is yours yet. Make one with your name, or link it in Settings.</p>` : ""}
+    <div class="row wrap" style="gap:8px">${r && r.state === "ready" && !c.installed && c.profiles ? `<button class="btn small primary" id="stageuse">Put me in YARG</button>` : ""}
+      ${upload}${r ? `<button class="btn small ghost" id="stagerm">Remove</button>` : ""}</div>`;
+  const f = $("#stagefile", box);
+  if (f) f.onchange = async () => {
+    const file = f.files[0]; f.value = ""; if (!file) return;
+    const fd = new FormData(); fd.append("file", file);
+    box.querySelector(".row.wrap").innerHTML = `<span class="spinner"></span> Uploading`;
+    try { await api("/api/me/character", { method: "POST", body: fd }); }
+    catch (e) { toast(e.message); }
+    stageCard();
+  };
+  const use = $("#stageuse", box);
+  if (use) use.onclick = async () => {
+    try { await post("/api/me/character/use"); toast("You're in. Open YARG Nightly and play."); } catch (e) { toast(e.message); }
+    stageCard();
+  };
+  const rm = $("#stagerm", box);
+  if (rm) rm.onclick = async () => {
+    if (!confirm("Remove your stage character, here and from YARG?")) return;
+    try { await api("/api/me/character", { method: "DELETE" }); } catch (e) { toast(e.message); }
+    stageCard();
+  };
+  if (busy) stageTimer = setTimeout(stageCard, 4000);
+}
 function wireMe(p) {
   showMeTab();
+  stageCard();
   $$("[data-mtab]").forEach((b) => b.onclick = () => { meTab = b.dataset.mtab; showMeTab(); });
   if (owner()) api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Card, hub and backup</h2><p class="chip red">${esc(e.message)}</p>`; });
   const rn = $("#rename");

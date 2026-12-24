@@ -29,7 +29,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, eta, feedback, fixbot, fixes, sections, shelf, songfixes, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, startup, suggest, tidy, updater, version
+from . import audio, card, eta, feedback, fixbot, fixes, sections, shelf, songfixes, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, stage, startup, suggest, tidy, updater, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -560,6 +560,76 @@ async def set_me(request: Request):
             request.state.device = devices()[known]
         save_config(cfg)
     return me(request)
+
+
+# ---------- stage characters (beta): your own 3D character in YARG (chc.stage) ----------
+def _my_name(request: Request) -> str:
+    d = device_of(request)
+    if d is not None and not d.get("name"):
+        raise HTTPException(400, "Tell RockWizard your name first")
+    return who(request)
+
+
+def _nightly_ids(name: str) -> set:
+    """The YARG Nightly profiles that count as this person's (linked in Settings, or by name)."""
+    people = _people_names()
+    return {p["id"] for p in stage.profiles()
+            if social.key_of(_yarg_person(p["id"], p["name"], people) or "") == social.key_of(name)}
+
+
+@app.get("/api/me/character")
+def my_character(request: Request):
+    name = _my_name(request)
+    rec, ids = stage.record(name), _nightly_ids(name)
+    return {"ready_to_convert": bool(stage.tools(cfg)), "character": rec, "profiles": len(ids),
+            "installed": bool(rec) and stage.installed(name, ids), "name": name}
+
+
+@app.post("/api/me/character")
+async def add_character(request: Request, file: UploadFile = File(...)):
+    """Someone's VRM 1.0 model: kept on this PC and converted for YARG."""
+    name = _my_name(request)
+    if not stage.tools(cfg):
+        raise HTTPException(400, "The host PC isn't set up to convert characters yet")
+    data = await file.read(stage.MAX_BYTES + 1)
+    if len(data) > stage.MAX_BYTES:
+        raise HTTPException(413, "That model is too big (80 MB at most)")
+    try:
+        stage.add(name, data, cfg)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return my_character(request)
+
+
+@app.post("/api/me/character/use")
+def use_character(request: Request):
+    name = _my_name(request)
+    try:
+        stage.install(name, _nightly_ids(name))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't write to YARG's folder: {e}")
+    return my_character(request)
+
+
+@app.delete("/api/me/character")
+def drop_character(request: Request):
+    try:
+        stage.remove(_my_name(request))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't write to YARG's folder: {e}")
+    return my_character(request)
+
+
+@app.get("/api/character/picture")
+def character_picture(name: str):
+    f = stage.thumb(name)
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/jpeg")
 
 
 # ---------- profile photos: kept on this PC, small and square ----------
@@ -1612,7 +1682,8 @@ async def dupes_remove(req: Request):
 
 
 # ---------- settings + status ----------
-SETTING_KEYS = ("songs_dir", "live_dir", "tidy_dir", "charter", "clonehero_exe", "yarg_exe", "moonscraper_exe", "deck_scores")
+SETTING_KEYS = ("songs_dir", "live_dir", "tidy_dir", "charter", "clonehero_exe", "yarg_exe", "moonscraper_exe", "deck_scores",
+                "unity_exe", "yarg_project")
 
 
 @app.get("/api/settings")
@@ -3514,6 +3585,7 @@ def serve(host="0.0.0.0", port=PORT):
     threading.Thread(target=hub_loop, daemon=True).start()
     fixbot.start(cfg, _fix_lock)
     threading.Thread(target=update_loop, daemon=True).start()
+    stage.resume(cfg)
     threading.Timer(8, updater.confirm).start()  # still up after 8 seconds: a just-installed update is good
     relay.start(cfg, port)  # connects only when the owner turned the relay on
     _uvicorn.run()
