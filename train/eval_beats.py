@@ -21,7 +21,7 @@ def main():
     fs, ds, raw = [], [], []
     for i, s in data.songs_for("mix", split, idx):
         p = cnn.predict(m, np.load(data.feat_path(i, "mix")), "cuda")
-        b, d = beats.track(p[:, 0], p[:, 1])
+        b, d = beats.track_song(p[:, 0], p[:, 1])
         fs.append(fmeasure(b, s["beats"])); ds.append(fmeasure(d, s["downbeats"], 0.1))
         pk = [f / features.FPS for f, _, _ in cnn.pick(p[:, :1], 0.4)]
         raw.append(fmeasure(pk, s["beats"]))

@@ -1,5 +1,6 @@
 """Learned note transcription: separated stem -> chart notes, using the trained models."""
 import hashlib
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -375,4 +376,8 @@ def beat_times(wave: np.ndarray, sr: int):
     """Full-song audio -> (beat_times, downbeat_times) in seconds."""
     from . import beats
     prob = probabilities("mix", wave, sr)
-    return beats.track(prob[:, 0], prob[:, 1])
+    try:
+        return beats.track_song(prob[:, 0], prob[:, 1])
+    except Exception as e:  # it's compiled on first use: a PC where that fails still gets a chart
+        print(f"steady beat tracking failed, using the older one: {e}", file=sys.stderr)
+        return beats.track(prob[:, 0], prob[:, 1])

@@ -107,6 +107,11 @@ def new(beat, down):
     return chart.BeatMap(b, d, clean=True) if len(b) >= 16 else None
 
 
+def steady(beat, down):
+    b, d = beats.track_song(beat, down)
+    return chart.BeatMap(b, d, clean=True) if len(b) >= 16 else None
+
+
 def main():
     split = sys.argv[1] if len(sys.argv) > 1 else "val"
     idx = data.load_index()
@@ -117,6 +122,7 @@ def main():
         report("new", score(new, songs))
     except TypeError as e:  # the new decoder isn't in place yet
         print("new: not available:", e)
+    report("steady", score(steady, songs))  # what the app does (Charting 4)
 
 
 if __name__ == "__main__":

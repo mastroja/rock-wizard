@@ -104,7 +104,7 @@ def main():
     for n, (i, s) in enumerate(rows):
         mix_feats = np.load(data.feat_path(i, "mix"))
         p = cnn.predict(mix_model, mix_feats, DEVICE)
-        b, d = beats.track(p[:, 0], p[:, 1])
+        b, d = beats.track_song(p[:, 0], p[:, 1])
         if len(b) < 16:
             continue
         decoded, feats = {}, {}

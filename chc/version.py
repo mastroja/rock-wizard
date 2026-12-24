@@ -24,11 +24,12 @@ import hashlib
 import json
 from pathlib import Path
 
-ENGINE = 3
+ENGINE = 4
 ENGINES = {
     1: "before version records",
     2: "tidier tempo map: bar 1 kept in place, one tempo for songs played to a click, no lead-in blip",
     3: "held notes tuned for each model: about twice as many of the real chart's holds",
+    4: "steadier tempo: one reading of the beat for the whole song, so it no longer jumps to half or double speed",
 }
 PARTS = ("guitar", "bass", "drums")
 MODELS = Path(__file__).resolve().parent.parent / "models"
