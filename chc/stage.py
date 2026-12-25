@@ -10,6 +10,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import shutil
 import struct
 import subprocess
@@ -28,6 +29,7 @@ TIMEOUT = 45 * 60  # Unity's first open of YARG's project imports all of it
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 _lock = threading.RLock()
+UNITY = threading.Lock()  # Unity opens a project once
 _queue: "queue.Queue[str]" = queue.Queue()
 _worker: threading.Thread | None = None
 
@@ -121,9 +123,26 @@ def tools(cfg: dict) -> tuple[Path, Path] | None:
     return None
 
 
-def add(name: str, data: bytes, cfg: dict) -> dict:
+def model(name: str) -> Path:
+    return HOME / f"{ident(name)}.vrm"
+
+
+# "Create my character" is our own copy of VRM Avatar Maker (github.com/ffunch/vrm-avatar-maker), served
+# to a frame that is walled off from the rest of RockWizard. The frame sends no cookies, so its address
+# carries a key instead, new each time the app starts.
+MAKER_KEY = secrets.token_urlsafe(16)
+
+
+def maker_root(cfg: dict) -> Path | None:
+    """The maker's web folder, when Settings points at one."""
+    p = str(cfg.get("maker_dir") or "")
+    return Path(p).resolve() if p and (Path(p) / "editor" / "index.html").is_file() else None
+
+
+def add(name: str, data: bytes, cfg: dict, shot: bytes | None = None) -> dict:
     """Keep someone's new model and line it up to be converted."""
     title, picture = read_vrm(data)
+    picture = shot or picture  # the maker's files carry none, so the app sends a snapshot
     cid = ident(name)
     HOME.mkdir(parents=True, exist_ok=True)
     (HOME / f"{cid}.vrm").write_bytes(data)
@@ -162,36 +181,45 @@ def _work(cfg: dict) -> None:
                 _put(cid, state="failed", error=str(e)[:300])
 
 
-def _convert(cfg: dict, cid: str, rec: dict) -> None:
+def unity(cfg: dict, script: Path, method: str, log_name: str, *args: str) -> None:
+    """Run one of yarg_unity's scripts in YARG's project; RuntimeError says why it didn't work."""
     found = tools(cfg)
     if not found:
-        raise RuntimeError("This PC isn't set up to convert characters yet (Settings).")
-    unity, project = found
-    _put(cid, state="converting", error="")
-    editor = project / "Assets" / "Editor"
-    editor.mkdir(parents=True, exist_ok=True)
-    shutil.copy(SCRIPT, editor / SCRIPT.name)
-    # Unity's scratch files and downloads stay beside the project, off the system drive if it is
-    cache = project.parent / "cache"
-    for sub in ("tmp", "upm"):
-        (cache / sub).mkdir(parents=True, exist_ok=True)
-    env = os.environ | {"TEMP": str(cache / "tmp"), "TMP": str(cache / "tmp"), "UPM_CACHE_ROOT": str(cache / "upm")}
-    out, log = HOME / f"{cid}.new.yargchar", HOME / "convert.log"
-    out.unlink(missing_ok=True)
-    log.unlink(missing_ok=True)
-    try:
-        run = subprocess.run(
-            [str(unity), "-batchmode", "-quit", "-projectPath", str(project), "-executeMethod", "RockWizardConvert.Run",
-             "-logFile", str(log), "-vrm", str(HOME / f"{cid}.vrm"), "-out", str(out), "-charName", rec["name"]],
-            env=env, timeout=TIMEOUT, creationflags=QUIET)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("Unity took too long and was stopped.")
-    if run.returncode or not out.is_file():
+        raise RuntimeError("This PC isn't set up to convert for YARG yet (Settings).")
+    exe, project = found
+    with UNITY:
+        editor = project / "Assets" / "Editor"
+        editor.mkdir(parents=True, exist_ok=True)
+        shutil.copy(script, editor / script.name)
+        # Unity's scratch files and downloads stay beside the project, off the system drive if it is
+        cache = project.parent / "cache"
+        for sub in ("tmp", "upm"):
+            (cache / sub).mkdir(parents=True, exist_ok=True)
+        env = os.environ | {"TEMP": str(cache / "tmp"), "TMP": str(cache / "tmp"), "UPM_CACHE_ROOT": str(cache / "upm")}
+        HOME.mkdir(parents=True, exist_ok=True)
+        log = HOME / log_name
+        log.unlink(missing_ok=True)
         try:
-            said = re.findall(r"\[RockWizard\] failed: [\w.]+: (.+)", log.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            said = []
-        raise RuntimeError(said[-1] if said else "Unity couldn't convert it. Is YARG's project open in Unity already?")
+            run = subprocess.run([str(exe), "-batchmode", "-quit", "-projectPath", str(project), "-executeMethod",
+                                  method, "-logFile", str(log), *args], env=env, timeout=TIMEOUT, creationflags=QUIET)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Unity took too long and was stopped.")
+        if run.returncode:
+            try:
+                said = re.findall(r"\[RockWizard\] failed: [\w.]+: (.+)", log.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                said = []
+            raise RuntimeError(said[-1] if said else "Unity couldn't convert it. Is YARG's project open in Unity already?")
+
+
+def _convert(cfg: dict, cid: str, rec: dict) -> None:
+    _put(cid, state="converting", error="")
+    out = HOME / f"{cid}.new.yargchar"
+    out.unlink(missing_ok=True)
+    unity(cfg, SCRIPT, "RockWizardConvert.Run", "convert.log",
+          "-vrm", str(HOME / f"{cid}.vrm"), "-out", str(out), "-charName", rec["name"])
+    if not out.is_file():
+        raise RuntimeError("Unity couldn't convert it.")
     if (_index().get(cid) or {}).get("added") == rec["added"]:  # not replaced or removed meanwhile
         out.replace(HOME / f"{cid}.yargchar")
         _put(cid, state="ready", error="")
@@ -227,19 +255,34 @@ def _in_game(cid: str) -> Path:
     return NIGHTLY / "custom" / "characters" / f"rockwizard-{cid}.yargchar"
 
 
-def _assign(ids: set, value: str | None, only_if: str | None = None) -> None:
-    """Set CustomCharacter on these profiles. YARG rewrites the file when it quits, so it must be closed."""
+def each_profile(change, write: bool = False) -> None:
+    """Show every YARG Nightly profile to `change`; with `write`, keep what it altered. YARG rewrites
+    the file when it quits, so it must be closed before writing."""
     file = _profiles_file()
-    listed = json.loads(file.read_text(encoding="utf-8-sig"))
-    backup = file.with_name(file.name + ".before-rockwizard")
-    if not backup.exists():
-        shutil.copy(file, backup)
+    try:
+        listed = json.loads(file.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        if write:
+            raise
+        return
     for p in listed:
+        change(p)
+    if write:
+        backup = file.with_name(file.name + ".before-rockwizard")
+        if not backup.exists():
+            shutil.copy(file, backup)
+        tmp = file.with_name(file.name + ".rockwizard-tmp")
+        tmp.write_text(json.dumps(listed, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(file)
+
+
+def _assign(ids: set, value: str | None, only_if: str | None = None) -> None:
+    """Set CustomCharacter on these profiles."""
+    def change(p):
         if p.get("Id") in ids and (only_if is None or p.get("CustomCharacter") == only_if):
             p["CustomCharacter"] = value
-    tmp = file.with_name(file.name + ".rockwizard-tmp")
-    tmp.write_text(json.dumps(listed, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(file)
+
+    each_profile(change, write=True)
 
 
 def installed(name: str, ids: set) -> bool:

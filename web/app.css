@@ -1173,3 +1173,16 @@ button.plrow:hover { background: rgba(var(--card-a-rgb), .9); }
 .visitbar span { color: var(--muted); font-size: 13.5px; }
 /* the first-run welcome's error line stays out of sight until there is one */
 #werr[hidden] { display: none; }
+
+/* the avatar maker, over the whole page */
+.makerwrap { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: #1c1d21; color: #fff; }
+.makerbar { display: flex; gap: 12px; align-items: center; padding: 8px 14px; padding-top: calc(8px + env(safe-area-inset-top)); }
+.makerwrap iframe { flex: 1; width: 100%; border: 0; }
+
+/* the stage guitar's preview and its choices */
+.gtprev { display: block; width: 100%; height: auto; border-radius: 12px; background: #2b2c33; margin-bottom: 12px; }
+.gtrow { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 12px; }
+.gtrow label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+.gtrow input[type=color] { width: 40px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
+.gtrow input[type=checkbox], .gtrow select { width: auto; margin: 0; }
+#guitarcard .btn[hidden] { display: none; }

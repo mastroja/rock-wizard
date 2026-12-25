@@ -2217,9 +2217,10 @@ async function renderSettings() {
       ${field("clonehero_exe", "Clone Hero", "Clone Hero.exe, if you play Clone Hero.", "file")}
       ${field("moonscraper_exe", "Moonscraper", "Moonscraper Chart Editor.exe, for Open in Moonscraper.", "file")}
       <h3 style="margin:20px 0 0">Stage characters <span class="chip">Beta</span></h3>
-      <p class="faint" style="margin:4px 0 0">Both are needed to turn a VRM model into a YARG character.</p>
+      <p class="faint" style="margin:4px 0 0">The first two turn a VRM model into a YARG character. The third adds Create my character.</p>
       ${field("unity_exe", "Unity editor", "Unity.exe, version 6000.3.5f2 with Mac Build Support.", "file")}
       ${field("yarg_project", "YARG source folder", "A copy of YARG's source code (its dev branch), with its packages restored.")}
+      ${field("maker_dir", "Avatar maker folder", "The web folder of VRM Avatar Maker (github.com/ffunch/vrm-avatar-maker).")}
       <button class="btn primary" id="save" style="margin-top:16px">Save</button></div>
     <div class="card" data-stab="advanced"><h2>Learned from your ratings</h2><p class="faint" style="margin-top:0">New charts adjust once two charts agree. A new model starts fresh.</p><div id="learned"><span class="spinner"></span></div></div>
     <details class="card fold" id="boardcard" data-stab="advanced"><summary><h2>Model scoreboard</h2></summary>
@@ -2296,7 +2297,7 @@ async function renderSettings() {
     if (v) $("#" + b.dataset.pick).value = v;
   });
   $("#save").onclick = async () => {
-    const body = {}; ["songs_dir", "live_dir", "charter", "yarg_exe", "clonehero_exe", "moonscraper_exe", "unity_exe", "yarg_project"].forEach((k) => body[k] = $("#" + k).value);
+    const body = {}; ["songs_dir", "live_dir", "charter", "yarg_exe", "clonehero_exe", "moonscraper_exe", "unity_exe", "yarg_project", "maker_dir"].forEach((k) => body[k] = $("#" + k).value);
     Object.assign(S.settings, await post("/api/settings", body)); toast("Saved");
   };
   $("#dl").onclick = async () => { $("#dlmsg").textContent = "Updating…"; const r = await post("/api/downloader/update"); $("#dlmsg").textContent = r.message; };
@@ -3140,6 +3141,7 @@ function lookHTML(p) {
       <div class="swatches">${(S.me.colors || []).map((c) => `<button class="swatch${c === S.me.color ? " on" : ""}" data-color="${c}" style="background:${c}" aria-label="Use this colour"></button>`).join("")}</div>
       ${owner() ? "" : `<label class="field" style="margin-top:16px">Your name</label><div class="row" style="gap:10px;align-items:center"><b>${esc(p.name)}</b><button class="btn small" id="rename">Change name</button></div>`}</div>
     <div class="card" id="stagecard"><h2>Stage character <span class="chip">Beta</span></h2><span class="spinner"></span></div>
+    <div class="card" id="guitarcard"><h2>Stage guitar <span class="chip">Beta</span></h2><span class="spinner"></span></div>
     ${S.me.visiting ? `<div class="card"><h2>Home base</h2><p class="muted" style="margin:0">You're using ${esc(S.me.visiting.host)}'s RockWizard, so it wears their theme and home line. Pick yours on your own RockWizard.</p></div>` : `<div class="card"><h2>Home base</h2>
       <p class="faint" style="margin-top:0">Your theme changes the whole app for you, on every phone or PC you're signed in on. Friends see it on your profile.</p>
       <label class="faint" for="hbtext" style="font-size:13px">The line under the logo</label>
@@ -3168,16 +3170,22 @@ async function stageCard() {
   const status = !r ? "" : busy ? `<span class="spinner"></span> ${r.state === "queued" ? "Waiting its turn" : "Converting. The first one can take several minutes."}`
     : r.state === "failed" ? `<span class="chip red">${esc(r.error)}</span>`
     : c.installed ? `<span class="chip green">On your YARG profile</span>` : `<span class="chip">Ready</span>`;
-  const upload = c.ready_to_convert ? `<label class="btn small${r ? "" : " primary"}">${r ? "Use another model" : "Upload a VRM model"}<input type="file" id="stagefile" accept=".vrm" hidden></label>` : "";
+  // the maker only hands a character back to an https page, or one on this PC
+  const secure = location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const make = c.maker && secure ? `<button class="btn small${r ? "" : " primary"}" id="stagemake">${r ? "Change my character" : "Create my character"}</button>` : "";
+  const upload = c.ready_to_convert ? `<label class="btn small${r || make ? " ghost" : " primary"}">${r ? "Upload another model" : "Upload a VRM model"}<input type="file" id="stagefile" accept=".vrm" hidden></label>` : "";
   box.innerHTML = `<h2>Stage character <span class="chip">Beta</span></h2>
-    <p class="faint" style="margin-top:0">Be on stage as yourself in YARG Nightly when you play guitar or bass, or sing. Make a character in VRoid Studio (free) and export it as VRM1.0.</p>
+    <p class="faint" style="margin-top:0">Be on stage as yourself in YARG Nightly when you play guitar or bass, or sing. ${make ? "Make your character right here, or upload a VRM1.0 model." : "Make a character in VRoid Studio (free) and export it as VRM1.0."}</p>
+    ${c.maker && !secure ? `<p class="faint">To create one here, open RockWizard on the host PC or at its https address.</p>` : ""}
     ${r ? `<div class="row" style="gap:14px;align-items:center;margin-bottom:12px">
         ${r.picture ? `<img src="/api/character/picture?${qs({ name: c.name, v: r.added })}" alt="" style="width:88px;height:88px;border-radius:14px;object-fit:cover">` : ""}
         <div class="grow" style="min-width:0"><b>${esc(r.title || "Your character")}</b><div style="margin-top:6px">${status}</div></div></div>` : ""}
     ${c.ready_to_convert ? "" : `<p class="faint">${owner() ? "Set the Unity editor and YARG source folder in Settings, Games, to convert characters." : "The host's PC isn't set up to convert characters yet."}</p>`}
     ${r && r.state === "ready" && !c.profiles ? `<p class="faint">No YARG Nightly profile is yours yet. Make one with your name, or link it in Settings.</p>` : ""}
     <div class="row wrap" style="gap:8px">${r && r.state === "ready" && !c.installed && c.profiles ? `<button class="btn small primary" id="stageuse">Put me in YARG</button>` : ""}
-      ${upload}${r ? `<button class="btn small ghost" id="stagerm">Remove</button>` : ""}</div>`;
+      ${make}${upload}${r ? `<button class="btn small ghost" id="stagerm">Remove</button>` : ""}</div>`;
+  const mk = $("#stagemake", box);
+  if (mk) mk.onclick = () => openMaker(c);
   const f = $("#stagefile", box);
   if (f) f.onchange = async () => {
     const file = f.files[0]; f.value = ""; if (!file) return;
@@ -3200,9 +3208,187 @@ async function stageCard() {
   };
   if (busy) stageTimer = setTimeout(stageCard, 4000);
 }
+// The avatar maker, in a frame walled off from RockWizard (no cookies, no reach into this page): the two
+// only talk in messages. "Send to RockWizard" in the maker hands the model back, to be uploaded as usual.
+function openMaker(c) {
+  const wrap = document.createElement("div");
+  wrap.className = "makerwrap";
+  wrap.innerHTML = `<div class="makerbar"><b class="grow">Press Send to RockWizard when you're happy</b><button class="btn small">Close</button></div>
+    <iframe sandbox="allow-scripts" allow="camera *" title="Avatar maker"></iframe>`;
+  const frame = $("iframe", wrap);
+  let started = false, shot = "";
+  const close = () => { removeEventListener("message", hear); removeEventListener("hashchange", close); wrap.remove(); };
+  const say = (msg, transfer) => { if (frame.contentWindow) frame.contentWindow.postMessage({ version: 1, ...msg }, "*", transfer || []); };
+  async function hear(e) {
+    if (e.source !== frame.contentWindow || e.origin !== "null" || !e.data) return;
+    const m = e.data;
+    if (m.type === "rockwizard:picture") shot = String(m.png || "");
+    else if (m.type === "avatar-handoff:ready" && !started) {
+      started = true;
+      const start = { type: "avatar-handoff:start", label: "RockWizard" };
+      if (c.character) { try { const r = await fetch("/api/me/character/model", { cache: "no-store" }); if (r.ok) start.vrm = await r.arrayBuffer(); } catch { } }
+      say(start, start.vrm ? [start.vrm] : []);
+    } else if (m.type === "avatar-handoff:avatar") {
+      const fd = new FormData(); fd.append("file", new File([m.vrm], "character.vrm"));
+      try {
+        if (shot.startsWith("data:image/png;base64,")) fd.append("picture", await (await fetch(shot)).blob(), "picture.png");
+        await api("/api/me/character", { method: "POST", body: fd });
+      } catch (err) { say({ type: "avatar-handoff:received", ok: false, error: err.message }); return; }
+      say({ type: "avatar-handoff:received", ok: true });
+      close(); toast("Got your character. Converting it now."); stageCard();
+    }
+  }
+  addEventListener("message", hear);
+  addEventListener("hashchange", close);
+  $("button", wrap).onclick = () => { if (confirm("Close the maker? Changes you haven't sent are lost.")) close(); };
+  frame.src = `${c.maker}editor/?host=${encodeURIComponent(location.origin)}`;
+  document.body.append(wrap);
+}
+// Your own paint on YARG's guitar (chc.guitar). The browser draws the body art and the preview; the host PC builds it.
+// The numbers are metres on the guitar, the same as in chc/yarg_unity/RockWizardGuitar.cs.
+const GT_ART = { z0: -0.24, z1: 0.23, x0: -0.16, x1: 0.17 }, GT_VIEW = { z0: -0.71, z1: 0.25, x0: -0.18, x1: 0.19, w: 1600, h: 617 };
+const GT_DEFAULT = { pattern: "stars", body: "#6024a0", fade: "#100a30", star: "#ffc94a", guard: "#edb840", metal: true, neck: "#c98f4f", board: "#331c14" };
+let gtTimer, gtDesign, gtArt = null, gtFile = null, gtWant = false, gtLayers = null;
+
+// The body's art, as it looks from the front with the neck to the right
+function gtPaint(d, art) {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 720;
+  const g = c.getContext("2d"), grad = g.createLinearGradient(0, 0, c.width, 0);
+  grad.addColorStop(0.1, d.fade); grad.addColorStop(0.9, d.body);
+  g.fillStyle = grad; g.fillRect(0, 0, c.width, c.height);
+  if (d.pattern === "art" && art) {
+    const k = Math.max(c.width / art.width, c.height / art.height);
+    g.drawImage(art, (c.width - art.width * k) / 2, (c.height - art.height * k) / 2, art.width * k, art.height * k);
+  }
+  if (d.pattern === "stars") {
+    const rnd = prand("wizard"), placed = [];
+    g.fillStyle = d.star;
+    for (let tries = 0; tries < 4000 && placed.length < 34; tries++) {
+      const x = rnd() * c.width, y = rnd() * c.height, r = 16 + rnd() * 32;
+      if (placed.some(([a, b, s]) => Math.hypot(x - a, y - b) < r + s + 26)) continue;
+      placed.push([x, y, r]);
+      const spin = rnd() * 6.28;
+      g.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = spin + (i * Math.PI) / 5, q = i % 2 ? r * 0.43 : r;
+        g.lineTo(x + q * Math.sin(a), y + q * Math.cos(a));
+      }
+      g.fill();
+    }
+    g.fillStyle = "#ece6ff";
+    for (let i = 0; i < 380; i++) { g.beginPath(); g.arc(rnd() * c.width, rnd() * c.height, 1.3 + rnd() * 2.6, 0, 6.29); g.fill(); }
+  }
+  return c;
+}
+
+function gtDraw(canvas) {
+  if (!canvas || !gtLayers) return;
+  const V = GT_VIEW, g = canvas.getContext("2d"), px = (z) => ((V.z1 - z) / (V.z1 - V.z0)) * V.w, py = (x) => ((V.x1 - x) / (V.x1 - V.x0)) * V.h;
+  const layer = document.createElement("canvas"); layer.width = V.w; layer.height = V.h;
+  const l = layer.getContext("2d");
+  g.clearRect(0, 0, V.w, V.h);
+  for (const part of ["body", "neck", "board", "guard"]) {
+    l.globalCompositeOperation = "source-over";
+    l.clearRect(0, 0, V.w, V.h);
+    l.fillStyle = gtDesign[part]; l.fillRect(0, 0, V.w, V.h);
+    if (part === "body") l.drawImage(gtPaint(gtDesign, gtArt), px(GT_ART.z1), py(GT_ART.x1), px(GT_ART.z0) - px(GT_ART.z1), py(GT_ART.x0) - py(GT_ART.x1));
+    if (part === "guard" && gtDesign.metal) {
+      const sheen = l.createLinearGradient(0, 0, V.w / 2, V.h);
+      [[0.2, "#0000"], [0.45, "#fff8"], [0.6, "#0005"], [0.8, "#fff5"]].forEach(([at, col]) => sheen.addColorStop(at, col));
+      l.fillStyle = sheen; l.fillRect(0, 0, V.w, V.h);
+    }
+    l.globalCompositeOperation = "destination-in";
+    l.drawImage(gtLayers[part], 0, 0);
+    g.drawImage(layer, 0, 0);
+  }
+  g.drawImage(gtLayers.top, 0, 0);
+}
+
+const gtImage = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("Couldn't load a picture")); i.src = src; });
+
+async function guitarCard() {
+  clearTimeout(gtTimer);
+  const head = `<h2>Stage guitar <span class="chip">Beta</span></h2>`;
+  const show = (body) => { const b = $("#guitarcard"); if (b) b.innerHTML = head + body; return b; };
+  let c;
+  try {
+    c = await api("/api/me/guitar");
+    if (!c.ready_to_convert) return void show(`<p class="faint">${owner() ? "Set the Unity editor and YARG source folder in Settings, Games, to make guitars." : "The host's PC isn't set up to make guitars yet."}</p>`);
+    if (!c.layers.ready) {
+      const b = show(c.layers.error ? `<span class="chip red">${esc(c.layers.error)}</span>` : `<p class="muted"><span class="spinner"></span> Drawing the guitar for the first time. A minute or two.</p>`);
+      if (b && !c.layers.error) gtTimer = setTimeout(guitarCard, 5000);
+      return;
+    }
+    if (!gtLayers) gtLayers = Object.fromEntries(await Promise.all(["body", "guard", "neck", "board", "top"].map(async (p) => [p, await gtImage(`/api/guitar/layer?${qs({ part: p, v: c.layers_id })}`)])));
+    if (!gtDesign) {
+      gtDesign = { ...GT_DEFAULT, ...(c.guitar ? c.guitar.design : {}) };
+      if (c.artwork) gtArt = await gtImage(`/api/me/guitar/art?${qs({ v: c.guitar ? c.guitar.added : 0 })}`);
+    }
+  } catch (e) { return void show(`<span class="chip red">${esc(e.message)}</span>`); }
+
+  const r = c.guitar, building = r && r.state === "building";
+  const use = async () => {
+    try { await post("/api/me/guitar/use"); toast("Your guitar is on your YARG profile."); } catch (e) { toast(e.message); }
+  };
+  if (gtWant && r && r.state === "ready") { gtWant = false; await use(); return guitarCard(); }
+  const colour = (key, label) => `<label>${label} <input type="color" data-gt="${key}" value="${gtDesign[key]}"></label>`;
+  const box = show(`<p class="faint" style="margin-top:0">Paint the guitar your character plays in YARG Nightly.</p>
+    <canvas class="gtprev" width="${GT_VIEW.w}" height="${GT_VIEW.h}" aria-label="Your guitar"></canvas>
+    <div class="gtrow">${gtDesign.pattern === "art" ? "" : colour("body", "Body") + colour("fade", "Fades to")}
+      <label>On it <select data-gt="pattern">${[["stars", "Stars"], ["plain", "Nothing"], ["art", "My artwork"]].map(([v, t]) => `<option value="${v}"${gtDesign.pattern === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+      ${gtDesign.pattern === "stars" ? colour("star", "Stars") : ""}
+      ${gtDesign.pattern === "art" ? `<label class="btn small">${gtArt ? "Change picture" : "Choose a picture"}<input type="file" id="gtfile" accept="image/*" hidden></label>` : ""}</div>
+    <div class="gtrow">${colour("guard", "Pickguard")}<label><input type="checkbox" data-gt="metal"${gtDesign.metal ? " checked" : ""}> Metallic</label>${colour("neck", "Neck")}${colour("board", "Fretboard")}</div>
+    <div id="gtstatus" style="margin-bottom:8px"></div>
+    <div class="row wrap" style="gap:8px"><button class="btn small primary" id="gtuse">Put it in YARG</button>${r ? `<button class="btn small ghost" id="gtrm">Remove</button>` : ""}</div>`);
+  if (!box) return;
+  const canvas = $(".gtprev", box), button = $("#gtuse", box);
+  const same = () => !!r && !gtFile && Object.keys(GT_DEFAULT).every((k) => r.design[k] === gtDesign[k]);
+  const say = () => {
+    $("#gtstatus", box).innerHTML = building ? `<span class="spinner"></span> Building your guitar. About a minute.`
+      : r && r.state === "failed" ? `<span class="chip red">${esc(r.error)}</span>`
+      : same() && c.installed ? `<span class="chip green">On your YARG profile</span>`
+      : !c.profiles ? `<span class="faint">No YARG Nightly profile is yours yet. Make one with your name, or link it in Settings.</span>` : "";
+    button.hidden = building || !c.profiles || (same() && c.installed);
+  };
+  say(); gtDraw(canvas);
+  $$("[data-gt]", box).forEach((el) => el.oninput = () => {
+    const key = el.dataset.gt;
+    gtDesign[key] = el.type === "checkbox" ? el.checked : el.value;
+    if (key === "pattern") return guitarCard();  // other controls come and go
+    say(); gtDraw(canvas);
+  });
+  const file = $("#gtfile", box);
+  if (file) file.onchange = async () => {
+    const f = file.files[0]; file.value = ""; if (!f) return;
+    const url = URL.createObjectURL(f);
+    try { gtArt = await gtImage(url); gtFile = f; } catch (e) { toast("That isn't a picture this browser can read."); }
+    URL.revokeObjectURL(url);
+    guitarCard();
+  };
+  button.onclick = async () => {
+    button.hidden = true;
+    if (same() && r.state === "ready") { await use(); return guitarCard(); }
+    if (gtDesign.pattern === "art" && !gtArt) { toast("Choose a picture first."); button.hidden = false; return; }
+    const fd = new FormData();
+    fd.append("design", JSON.stringify(gtDesign));
+    fd.append("art", await new Promise((ok) => gtPaint(gtDesign, gtArt).toBlob(ok, "image/png")), "body.png");
+    if (gtFile) fd.append("artwork", gtFile);
+    try { await api("/api/me/guitar", { method: "POST", body: fd }); gtFile = null; gtWant = true; } catch (e) { toast(e.message); }
+    guitarCard();
+  };
+  const rm = $("#gtrm", box);
+  if (rm) rm.onclick = async () => {
+    if (!confirm("Remove your guitar, here and from YARG?")) return;
+    try { await api("/api/me/guitar", { method: "DELETE" }); gtDesign = null; gtArt = gtFile = null; } catch (e) { toast(e.message); }
+    guitarCard();
+  };
+  if (building) gtTimer = setTimeout(guitarCard, 4000);
+}
 function wireMe(p) {
   showMeTab();
   stageCard();
+  guitarCard();
   $$("[data-mtab]").forEach((b) => b.onclick = () => { meTab = b.dataset.mtab; showMeTab(); });
   if (owner()) api("/api/myprofile").then(showMyProfile).catch((e) => { const box = $("#myprof"); if (box) box.innerHTML = `<h2>Card, hub and backup</h2><p class="chip red">${esc(e.message)}</p>`; });
   const rn = $("#rename");

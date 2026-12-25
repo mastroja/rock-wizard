@@ -29,7 +29,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import audio, card, eta, feedback, fixbot, fixes, sections, shelf, songfixes, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, stage, startup, suggest, tidy, updater, version
+from . import audio, card, eta, feedback, fixbot, fixes, sections, shelf, songfixes, spots, gamescores, guests, hub, library, ml, pipeline, preview, identity, relay, rechart, review, samples, search, social, guitar, stage, startup, suggest, tidy, updater, version
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -462,6 +462,8 @@ _people = {"t": 0.0, "added": {}, "songs": [], "shelf": []}  # every song, and w
 
 @app.middleware("http")
 async def access(request: Request, call_next):
+    if request.url.path.startswith("/maker/"):  # the avatar maker's own files: the key in the address
+        return await call_next(request)         # lets them through (see maker_file)
     local = is_local(request)
     guest = None   # a guest of this RockWizard whom the hub vouched for, through the relay
     if not local and request.client and request.client.host in ("127.0.0.1", "::1"):
@@ -582,11 +584,12 @@ def my_character(request: Request):
     name = _my_name(request)
     rec, ids = stage.record(name), _nightly_ids(name)
     return {"ready_to_convert": bool(stage.tools(cfg)), "character": rec, "profiles": len(ids),
-            "installed": bool(rec) and stage.installed(name, ids), "name": name}
+            "installed": bool(rec) and stage.installed(name, ids), "name": name,
+            "maker": f"/maker/{stage.MAKER_KEY}/" if stage.tools(cfg) and stage.maker_root(cfg) else ""}
 
 
 @app.post("/api/me/character")
-async def add_character(request: Request, file: UploadFile = File(...)):
+async def add_character(request: Request, file: UploadFile = File(...), picture: UploadFile | None = File(None)):
     """Someone's VRM 1.0 model: kept on this PC and converted for YARG."""
     name = _my_name(request)
     if not stage.tools(cfg):
@@ -594,11 +597,83 @@ async def add_character(request: Request, file: UploadFile = File(...)):
     data = await file.read(stage.MAX_BYTES + 1)
     if len(data) > stage.MAX_BYTES:
         raise HTTPException(413, "That model is too big (80 MB at most)")
+    shot = await picture.read(4 * 1024 * 1024) if picture else None
     try:
-        stage.add(name, data, cfg)
+        stage.add(name, data, cfg, shot)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return my_character(request)
+
+
+@app.get("/api/me/character/model")
+def character_model(request: Request):
+    """Their own model, so the maker can reopen it as they left it."""
+    f = stage.model(_my_name(request))
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="model/gltf-binary", headers={"Cache-Control": "no-store"})
+
+
+MAKER_TYPES = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json",
+               ".wasm": "application/wasm", ".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png",
+               ".svg": "image/svg+xml", ".ico": "image/x-icon"}  # Windows' own guesses can stop scripts loading
+# Added to the maker's page: hide what can't work inside RockWizard, and take a head-and-shoulders
+# snapshot for the profile card when Send is pressed (its files carry no picture).
+MAKER_EXTRA = """<style>#share,#download,#download-glb,#panel-glb,#fixlink,#panel-fixlink{display:none!important}</style>
+<script>
+document.addEventListener("click", (e) => {
+  const host = new URLSearchParams(location.search).get("host"), ed = window.avatarEditor;
+  if (!host || !ed || !e.target.closest("#send")) return;
+  try {
+    let top = 0;  // metres: the maker's parts are in their own units, scaled by the group that holds them
+    ed.avatar.updateMatrixWorld(true);
+    ed.avatar.traverse((m) => {
+      if (!m.geometry) return;
+      const at = m.geometry.attributes.position, drawn = m.geometry.index, e = m.matrixWorld.elements;
+      // only the points that are drawn: the buffers also hold helpers above the head
+      for (let i = 0, n = drawn ? drawn.count : at.count; i < n; i++) {
+        top = Math.max(top, e[5] * at.getY(drawn ? drawn.getX(i) : i) + e[13]);
+      }
+    });
+    const cam = ed.camera.clone(); cam.fov = 22; cam.position.set(0, top - 0.17, 1.2); cam.lookAt(0, top - 0.17, 0);
+    const hidden = !ed.avatar.visible; ed.avatar.visible = true;  // Preview swaps in a copy: draw ours
+    cam.updateProjectionMatrix(); ed.renderer.render(ed.scene, cam);
+    ed.avatar.visible = !hidden;
+    const view = ed.renderer.domElement, side = Math.min(view.width, view.height), out = document.createElement("canvas");
+    out.width = out.height = 320;
+    out.getContext("2d").drawImage(view, (view.width - side) / 2, (view.height - side) / 2, side, side, 0, 0, 320, 320);
+    parent.postMessage({ type: "rockwizard:picture", png: out.toDataURL("image/png") }, host);
+  } catch (err) { console.warn("No snapshot:", err); }
+}, true);
+</script>"""
+
+
+@app.get("/maker/{key}/{path:path}")
+def maker_file(key: str, path: str, request: Request):
+    """The avatar maker is someone else's code, so the browser is told to wall it off: no cookies, no
+    reach into RockWizard's pages or data, and it may only load from its own folder."""
+    root = stage.maker_root(cfg)
+    if not root or not secrets.compare_digest(key.encode(), stage.MAKER_KEY.encode()) \
+            or ":" in path or "\\" in path or path.startswith("/"):
+        raise HTTPException(404)
+    f = (root / path).resolve()
+    if f.is_dir():
+        f = f / "index.html"
+    if not f.is_relative_to(root) or not f.is_file():
+        raise HTTPException(404)
+    host = request.headers.get("host", "")
+    if not re.fullmatch(r"[\w.\-\[\]:]+", host):
+        raise HTTPException(400)
+    proto = "https" if request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https" else "http"
+    own = f"{proto}://{host}/maker/{key}/"
+    headers = {"Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff",
+               "Content-Security-Policy": f"sandbox allow-scripts; default-src {own} blob: data: 'unsafe-inline' "
+                                          "'wasm-unsafe-eval'; frame-src 'none'; form-action 'none'; base-uri 'none'"}
+    kind = MAKER_TYPES.get(f.suffix.lower(), "application/octet-stream")
+    if f == root / "editor" / "index.html":
+        page = f.read_text(encoding="utf-8").replace("</body>", MAKER_EXTRA + "</body>")
+        return HTMLResponse(page, headers=headers | {"Cache-Control": "no-store"})
+    return FileResponse(f, media_type=kind, headers=headers)
 
 
 @app.post("/api/me/character/use")
@@ -630,6 +705,78 @@ def character_picture(name: str):
     if not f.is_file():
         raise HTTPException(404)
     return FileResponse(f, media_type="image/jpeg")
+
+
+# ---------- stage guitar (beta): your own paint on YARG's guitar (chc.guitar) ----------
+@app.get("/api/me/guitar")
+def my_guitar(request: Request):
+    name = _my_name(request)
+    ids = _nightly_ids(name)
+    rec, ready = guitar.record(name), bool(stage.tools(cfg))
+    return {"ready_to_convert": ready, "layers": guitar.layers(cfg) if ready else {"ready": False, "error": ""},
+            "layers_id": guitar.layers_dir().name, "guitar": rec, "profiles": len(ids),
+            "installed": bool(rec) and guitar.installed(name, ids), "artwork": guitar.artwork(name).is_file()}
+
+
+@app.post("/api/me/guitar")
+async def make_guitar(request: Request, design: str = Form(...), art: UploadFile = File(...),
+                      artwork: UploadFile | None = File(None)):
+    """Their colours and the body art their browser drew; this PC builds the guitar."""
+    name = _my_name(request)
+    if not stage.tools(cfg):
+        raise HTTPException(400, "The host PC isn't set up to make guitars yet")
+    body = await art.read(guitar.MAX_BYTES + 1)
+    extra = await artwork.read(guitar.MAX_BYTES + 1) if artwork else None
+    if len(body) > guitar.MAX_BYTES or len(extra or b"") > guitar.MAX_BYTES:
+        raise HTTPException(413, "That picture is too big (12 MB at most)")
+    try:
+        choices = json.loads(design)
+        if not isinstance(choices, dict):
+            raise ValueError("Pick every colour first.")
+        guitar.save(name, choices, body, extra, cfg)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return my_guitar(request)
+
+
+@app.post("/api/me/guitar/use")
+def use_guitar(request: Request):
+    name = _my_name(request)
+    try:
+        guitar.install(name, _nightly_ids(name))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't write to YARG's folder: {e}")
+    return my_guitar(request)
+
+
+@app.delete("/api/me/guitar")
+def drop_guitar(request: Request):
+    try:
+        guitar.remove(_my_name(request))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"Couldn't write to YARG's folder: {e}")
+    return my_guitar(request)
+
+
+@app.get("/api/me/guitar/art")
+def guitar_artwork(request: Request):
+    """Their own picture, so the card can redraw the design as they left it."""
+    f = guitar.artwork(_my_name(request))
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/guitar/layer")
+def guitar_layer(part: str, v: str = ""):
+    f = guitar.layers_dir() / f"{part}.png"
+    if part not in guitar.PARTS or not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/png")
 
 
 # ---------- profile photos: kept on this PC, small and square ----------
@@ -1683,7 +1830,7 @@ async def dupes_remove(req: Request):
 
 # ---------- settings + status ----------
 SETTING_KEYS = ("songs_dir", "live_dir", "tidy_dir", "charter", "clonehero_exe", "yarg_exe", "moonscraper_exe", "deck_scores",
-                "unity_exe", "yarg_project")
+                "unity_exe", "yarg_project", "maker_dir")
 
 
 @app.get("/api/settings")
@@ -3586,6 +3733,7 @@ def serve(host="0.0.0.0", port=PORT):
     fixbot.start(cfg, _fix_lock)
     threading.Thread(target=update_loop, daemon=True).start()
     stage.resume(cfg)
+    guitar.resume(cfg)
     threading.Timer(8, updater.confirm).start()  # still up after 8 seconds: a just-installed update is good
     relay.start(cfg, port)  # connects only when the owner turned the relay on
     _uvicorn.run()
