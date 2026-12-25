@@ -2,7 +2,8 @@
 of one song. It reads the chart and that part's stem, and collects changes. It never writes the
 chart: `finish` leaves {"outcome", "reply", "edits"} in a file, and RockWizard checks and applies them.
 
-  python -m chc.fixtools JOB.json      {"folder", "part", "from", "to", "out"}"""
+  python -m chc.fixtools JOB.json      {"folder", "part", "from", "to", "out", "versions"}
+versions: {name: notes.mid} of how the chart was before (as made, and before each earlier fix)."""
 import json
 import sys
 import tempfile
@@ -11,11 +12,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio, preview, sections, tidy
+from . import audio, fixes, preview, sections, tidy
 
 LANES = {"drums": ["kick", "red", "yellow", "blue", "green"], "guitar": ["green", "red", "yellow", "blue", "orange", "open"]}
 LANES["bass"] = LANES["guitar"]
-BAR, SLOT = 1920, 120  # ticks in a 4/4 bar and in a 16th note
+BAR, BEAT, SLOT = 1920, 480, 120  # ticks in a 4/4 bar, a beat and a 16th note
+PITCHES = "C C# D D# E F F# G G# A A# B".split()
 WIN, SR = 2048, 44100
 EDGES = np.geomspace(50, 16000, 33)
 
@@ -39,7 +41,10 @@ class Chart:
             self.t0, self.t1 = 0.0, self.length
         self.hopo = (data.get("hopo") or {}).get(self.part) or {}
         self.at = {n[3]: n for n in self.notes}
-        self.change, self.added = {}, []  # tick -> {"mask", "hold", "hopo"} (mask 0: gone); [[time, mask, hold]]
+        self.change, self.added = {}, []  # tick -> {"mask", "hold", "hopo"} (mask 0: gone); [[time, mask, hold, hopo, toms]]
+        self.before = {k: Path(v) for k, v in (job.get("versions") or {}).items()}
+        self.tempo = fixes._read(self.folder, self.part)[2]
+        self._slots = None
         self.picks, self.groups, self.sound_of, self.amount = {}, {}, {}, {}
         self._wave = self._heard = None
         self._on = {}
@@ -85,6 +90,19 @@ class Chart:
         at = np.clip((EDGES * WIN / SR).round().astype(int), 0, len(p))
         return np.sqrt(np.maximum(cum[np.maximum(at[1:], at[:-1] + 1).clip(max=len(p))] - cum[at[:-1]], 0))
 
+    def version(self, name: str) -> tuple:
+        """(notes, how they're played) of the chart as it was: one of the earlier versions, or now."""
+        if name in ("", "now"):
+            return self.notes, self.hopo
+        if name not in self.before:
+            raise Bad(f"Earlier versions of this chart: {', '.join(self.before) or 'none'}")
+        extra = {}
+        got = preview._from_mid(self.before[name], float(tidy.read_ini(self.folder).get("delay", "0") or 0) / 1000, extra).get(self.part) or []
+        # (a chart made again since can have another tempo: its ticks aren't the same moments)
+        if not got or any(abs(self.tempo.time(n[3]) - n[0]) > 0.01 for n in got[::10]):
+            raise Bad("That version has another tempo or lacks this part, so it can't be used")
+        return got, (extra.get("hopo") or {}).get(self.part) or {}
+
     def onset(self, n) -> np.ndarray:
         """What a note's start adds to the sound, in 32 bands from 50 Hz to 16 kHz."""
         if n[3] not in self._on:
@@ -103,6 +121,26 @@ class Chart:
             k = 440 * 2 ** ((m - 69) / 12) * 32768 / SR
             best.append((sum(p[int(k * h) - 1:int(k * h) + 2].max() / h ** 0.7 for h in range(1, 7)), m))
         return max(best)[1]
+
+    def slots(self) -> dict:
+        """What the recording does in every 16th of the song, whatever is charted there."""
+        if self._slots is None:
+            n = int(self.tempo.raw_tick(self.length)) // SLOT + 1
+            size, win = 4096, np.hanning(4096)
+            hz = np.fft.rfftfreq(size, 1 / SR)
+            use = (hz >= (40 if self.part == "bass" else 80)) & (hz <= 2500)
+            cls = np.round(69 + 12 * np.log2(hz[use] / 440)).astype(int) % 12
+            chroma, loud, rise = np.zeros((n, 12)), np.full(n, -90.0), np.zeros(n)
+            for i in range(n):
+                t = self.tempo.time(i * SLOT)
+                p = np.abs(np.fft.rfft(self._cut(t + 0.01, size) * win))[use] ** 2
+                chroma[i] = np.sqrt(np.bincount(cls, p, 12))
+                loud[i] = 20 * np.log10(np.sqrt((self._cut(t, 2048) ** 2).mean()) + 1e-6)
+                a, b = self._bands(t - 0.05), max((self._bands(t + d) for d in (0, 0.015)), key=lambda x: x.sum())
+                rise[i] = 20 * np.log10((np.maximum(b - a, 0).sum() + 1e-3) / (a.sum() + 1e-3) + 1e-3)
+            rank = np.argsort(np.argsort(np.where(loud > -55, rise, -99))) / max(1, n - 1) * 10
+            self._slots = {"rank": rank, "chroma": chroma, "loud": loud, "rise": rise}
+        return self._slots
 
     def sure(self, n) -> float | None:
         """How sure the model was that something starts here (0-1)."""
@@ -128,25 +166,116 @@ class Chart:
         ini = tidy.read_ini(self.folder)
         ns, span = self.notes, self.within(self.t0, self.t1)
         return {"song": f"{ini.get('artist', '')} - {ini.get('name', '')}", "part": self.part, "length_s": self.length,
-                "asked_about_s": [self.t0, self.t1], "named_sections": sections.named_sections(self.folder, self.part)[:40],
+                "asked_about_s": [self.t0, self.t1], "earlier_versions": list(self.before), "named_sections": sections.named_sections(self.folder, self.part)[:40],
                 "whole_part": self.facts(ns), "asked_stretch": self.facts(span),
                 "notes_per_second": {"part": round(len(ns) / max(1, ns[-1][0] - ns[0][0]), 2), "stretch": round(len(span) / max(1, self.t1 - self.t0), 2)}}
 
     def show(self, a):
         t0, t1 = self.span(a)
+        if a.get("version"):
+            old, how = self.version(str(a["version"]))
+            ns = [n for n in old if t0 <= n[0] < t1]
+            return {"version": a["version"], "not_shown": max(0, len(ns) - 200), "notes": [
+                {"t": n[0], "bar": n[3] // BAR + 1, "slot": round(n[3] % BAR / SLOT, 2), "lanes": self.lanes(n[1])}
+                | ({"hold": round(n[2], 2), "played": self.how(how.get(n[3]))} if self.part != "drums" else {}) for n in ns[:200]]}
         ns = self.within(t0, t1)
         rows = []
         for n in ns[:200]:
             c = self.change.get(n[3])
             r = {"id": n[3], "t": n[0], "bar": n[3] // BAR + 1, "slot": round(n[3] % BAR / SLOT, 2), "lanes": self.lanes(n[1]), "sure": self.sure(n)}
             if self.part != "drums":
-                r |= {"hold": round(n[2], 2), "played": {"H": "hopo", "T": "tap", "S": "strum"}.get(str(self.hopo.get(n[3], ""))[:1].upper(), "auto"), "pitch": self.pitch(n)}
+                r |= {"hold": round(n[2], 2), "played": self.how(self.hopo.get(n[3])), "pitch": self.pitch(n)}
             if n[3] in self.sound_of:
                 r["sound"] = self.sound_of[n[3]]
             if c:
-                r["becomes"] = "gone" if not c["mask"] else self.lanes(c["mask"])
+                r["becomes"] = "gone" if not c["mask"] else {"lanes": self.lanes(c["mask"])} | {k: c[k] for k in ("hold", "hopo") if k in c}
             rows.append(r)
-        return {"notes": rows, "not_shown": max(0, len(ns) - 200), "to_add": [x for x in self.added if t0 <= x[0] < t1]}
+        return {"notes": rows, "not_shown": max(0, len(ns) - 200), "to_add": [
+            {"t": round(x[0], 3), "lanes": self.lanes(x[1]), "hold": round(x[2], 2), "played": x[3] or "auto"} for x in sorted(self.added, key=lambda x: x[0]) if t0 <= x[0] < t1]}
+
+    @staticmethod
+    def how(code) -> str:
+        return {"H": "hopo", "h": "hopo (auto)", "T": "tap", "S": "strum"}.get(code or "", "strum (auto)")
+
+    def listen(self, a):
+        t0, t1 = self.span(a)
+        i0, i1 = max(0, int(np.ceil(self.tempo.raw_tick(t0) / SLOT - 0.01))), int(self.tempo.raw_tick(t1) / SLOT)
+        s, have = self.slots(), {round(n[3] / SLOT): n for n in self.notes}
+        i1 = min(i1, len(s["loud"]) - 1)
+        rows = []
+        for i in range(i0, min(i1, i0 + 160) + 1):
+            c = s["chroma"][i]
+            top = [PITCHES[k] for k in np.argsort(-c)[:4] if c[k] > 0.35 * c.max()] if s["loud"][i] > -55 else []
+            n = have.get(i)
+            rows.append([round(self.tempo.time(i * SLOT), 2), i * SLOT // BAR + 1, i % 16, round(float(s["loud"][i])), round(float(s["rank"][i])), self.sure([self.tempo.time(i * SLOT)]),
+                         " ".join(top), self.lanes(n[1]) if n else "", self.pitch([self.tempo.time(i * SLOT)]) if top and self.part != "drums" else None])
+        return {"columns": ["t", "bar", "slot", "loudness_db", "attack", "heard", "strongest_notes", "charted_now", "pitch"], "slots": rows, "not_shown": max(0, i1 - i0 - 160),
+                "reading": "attack: how much new sound starts there, 0 to 10 against the rest of the song; 7 and up is usually a played note. heard: how sure RockWizard's model was that a note starts there, 0 to 1. Both high: surely a note. Pitches are guesses; several strongest notes at once suggest a chord."}
+
+    def alike(self, a):
+        t0, t1 = self.span(a)
+        s = self.slots()
+        x = np.hstack([s["chroma"] / (np.linalg.norm(s["chroma"], axis=1, keepdims=True) + 1e-3), np.clip((s["rise"][:, None] + 12) / 15, 0, 1)])
+        n = max(1, min(4, int(a.get("bars", 1)))) * 16
+        at = lambda t: int(round(self.tempo.raw_tick(t) / BEAT)) * 4
+        lo, hi = at(float(a.get("search_from", 0))), at(float(a.get("search_to", self.length)))
+        if len(x) < 2 * n:
+            raise Bad("The song is too short for that")
+        x -= x.mean(0)
+        win = np.array([x[i:i + n].ravel() for i in range(0, len(x) - n, 4)])
+        win /= np.linalg.norm(win, axis=1, keepdims=True) + 1e-6
+        out = []
+        for i in range(at(t0), max(at(t1) - n, at(t0)) + 1, n):
+            if i // 4 >= len(win) or len(out) >= 32:
+                break
+            sim, order = win @ win[i // 4], []
+            for j in np.argsort(-sim):
+                k = int(j) * 4
+                if abs(k - i) >= n and lo <= k <= hi - n and all(abs(k - o) >= 4 for o, _ in order):
+                    order.append((k, float(sim[j])))
+                if len(order) == 3:
+                    break
+            out.append({"t": round(self.tempo.time(i * SLOT), 2), "bar": i // 16 + 1, "usual_match": round(float(np.median(sim)), 2),
+                        "best": [{"t": round(self.tempo.time(k * SLOT), 2), "match": round(v, 2)} for k, v in order]})
+        return {"stretches": out, "reading": "How alike the recording sounds at the same steps of the bar: 1 is the same playing, usual_match is any two places in this song. Well above usual, "
+                "above about 0.7, means the same riff is likely played there, so its notes can be copied across."}
+
+    def copy(self, a):
+        try:
+            f, t, into = float(a["from"]), float(a["to"]), float(a.get("into", a["from"]))
+        except KeyError as e:
+            raise Bad(f"Say {e.args[0]}, in seconds")
+        name = str(a.get("version") or "now")
+        beat = lambda s: int(round(self.tempo.raw_tick(s) / BEAT)) * BEAT
+        t_f, t_t, t_i = beat(f), beat(t), beat(into)
+        size, end = t_t - t_f, beat(float(a["into_to"])) if a.get("into_to") else t_i + t_t - t_f
+        if size <= 0 or end <= t_i:
+            raise Bad("The times have to run forwards")
+        if name == "now" and t_i == t_f:
+            raise Bad("That copies a stretch onto itself; say into, or an earlier version")
+        notes, how = self.version(name)
+        src = [n for n in notes if t_f <= n[3] < t_t]
+        if not src:
+            raise Bad("There are no notes in that stretch to copy")
+        toms = {}
+        if self.part == "drums":
+            marks = fixes._tom_marks(fixes._read(self.folder, "drums")[1])
+            toms = {n[3]: sum(1 << l for l, m in fixes.chart.TOM_MARK.items() if n[1] >> l & 1 and any(x <= n[3] < y for x, y in marks[m])) for n in src}
+        new = {}
+        for k in range(t_i, end, size):  # again and again when the place is longer than what's copied
+            new |= {n[3] - t_f + k: n for n in src if n[3] - t_f + k < end}
+        self.added = [x for x in self.added if not t_i <= self.tempo.raw_tick(x[0]) + 1 < end]
+        for n in self.notes:
+            if t_i <= n[3] < end:
+                self.change[n[3]] = {"mask": 0}
+        for tick, n in new.items():
+            hold = self.tempo.time(tick + round(self.tempo.raw_tick(n[0] + n[2]) - n[3])) - self.tempo.time(tick) if n[2] else 0.0
+            played = {"H": "hopo", "T": "tap", "S": "strum"}.get(how.get(n[3], ""), "auto")
+            if tick in self.at:
+                self.change[tick] = {"mask": n[1]} | ({"hold": round(hold, 3), "hopo": played} if self.part != "drums" else {})
+            else:
+                self.added.append([self.tempo.time(tick), n[1], hold, played if self.part != "drums" else "", toms.get(n[3], 0)])
+        return {"copied_notes": len(new), "into_s": [round(self.tempo.time(t_i), 2), round(self.tempo.time(end), 2)]} | self.summary({})
 
     def sounds(self, a):
         t0, t1 = self.span(a)
@@ -260,8 +389,8 @@ class Chart:
             raise Bad("Say which lanes: from_lanes and/or to_lanes")
         if self.part == "drums" and do in ("hold", "played"):
             raise Bad("Drums have no holds or hammer-ons")
-        if do == "played" and a.get("played") not in ("hopo", "strum", "auto"):
-            raise Bad("played is hopo, strum or auto; taps can't be set")
+        if do == "played" and a.get("played") not in ("hopo", "strum", "tap", "auto"):
+            raise Bad("played is hopo, strum, tap or auto")
         if do == "hold" and not 0 <= float(a.get("seconds", -1)) <= 30:
             raise Bad("Say how long: seconds, 0 for a plain note")
         for t in self.picks[a["selection"]]:
@@ -296,7 +425,10 @@ class Chart:
             t = float(n["t"])
             if not 0 <= t <= self.length:
                 raise Bad(f"{t} s is outside the song")
-            self.added.append([t, self.mask(n["lanes"]), max(0.0, float(n.get("hold") or 0))])
+            played = str(n.get("played") or "")
+            if played not in ("", "hopo", "strum", "tap", "auto"):
+                raise Bad("played is hopo, strum, tap or auto")
+            self.added.append([t, self.mask(n["lanes"]), max(0.0, float(n.get("hold") or 0)), played, 0])
         return self.summary({})
 
     def redraw(self, a):
@@ -316,7 +448,7 @@ class Chart:
                 self.change[t] = {"mask": same[1]} | ({"hold": same[2]} if self.part != "drums" and abs(same[2] - self.at[t][2]) > 0.02 else {})
             else:
                 self.change[t] = {"mask": 0}
-        self.added += [[x[0], x[1], x[2]] for x in adds]
+        self.added += [[x[0], x[1], x[2], "", x[3] if len(x) > 3 else 0] for x in adds]
         return self.summary({})
 
     def summary(self, a):
@@ -339,10 +471,11 @@ class Chart:
 
     def finish(self, a):
         outcome, reply = a.get("outcome"), " ".join(str(a.get("reply") or "").split())[:900]
-        if outcome not in ("fixed", "cant") or not reply:
-            raise Bad("finish needs an outcome (fixed or cant) and a reply")
+        if outcome not in ("fixed", "cant", "ask") or not reply:
+            raise Bad("finish needs an outcome (fixed, ask or cant) and a reply")
         edits = [{"op": "delete", "tick": t} if not c["mask"] else {"op": "set", "tick": t} | c for t, c in sorted(self.change.items())]
-        edits += [{"op": "add", "time": t, "mask": m} | ({"hold": h} if h and self.part != "drums" else {}) for t, m, h in sorted(self.added)]
+        edits += [{"op": "add", "time": t, "mask": m} | ({"hold": h} if h and self.part != "drums" else {}) | ({"hopo": p} if p and self.part != "drums" else {})
+                  | ({"toms": d} if d and self.part == "drums" else {}) for t, m, h, p, d in sorted(self.added)]
         if outcome == "fixed" and not edits:
             raise Bad("Nothing has been changed yet, so this can't be 'fixed'")
         self.out.write_text(json.dumps({"outcome": outcome, "reply": reply, "edits": edits if outcome == "fixed" else []}), encoding="utf-8")
@@ -354,23 +487,28 @@ _num, _lanes = {"type": "number"}, {"type": "array", "items": {"type": "string"}
 _ints, _span = {"type": "array", "items": {"type": "integer"}}, {"from": {"type": "number"}, "to": {"type": "number"}}
 TOOLS = {
     "look": ("The song, the part, the stretch asked about, and what's in it now. Start here. Slots are 16ths of a 4/4 bar (0 is beat 1, 4 beat 2, 8 beat 3, 12 beat 4).", {}, [], "look"),
-    "show_notes": ("Notes one by one (up to 200) between two times in seconds: id, time, bar, slot, lanes, how sure the model was; on guitar and bass also the hold, how it's played and a guessed pitch (MIDI).", _span, [], "show"),
+    "show_notes": ("Notes one by one (up to 200) between two times in seconds: id, time, bar, slot, lanes, how sure the model was; on guitar and bass also the hold, how it's played and a guessed pitch (MIDI). version: the chart as it was before (names are in look).", _span | {"version": {"type": "string"}}, [], "show"),
+    "listen": ("What the recording of this part does in every 16th of a stretch (up to 160), charted or not: loudness, how much starts there, the strongest notes. For hearing the rhythm, riffs, gaps and missing notes.", _span, [], "listen"),
+    "find_alike": ("Where else in the song the recording sounds like each bar of a stretch (bars: compare 1 to 4 bars at a time). Use it when something should play like another part, or like the rest of the song. search_from and search_to limit where to look.",
+                   _span | {"bars": {"type": "integer"}, "search_from": {"type": "number"}, "search_to": {"type": "number"}}, [], "alike"),
+    "copy_stretch": ("Replace a stretch with a copy of another one (notes, rhythm, holds, how they're played), lined up on the beat. from and to: what to copy; into: where it goes. With into_to it repeats until there. "
+                     "With version and no into it puts that stretch back as it was in an earlier version.", {"from": _num, "to": _num, "into": _num, "into_to": _num, "version": {"type": "string"}}, ["from", "to"], "copy"),
     "group_sounds": ("Group the notes in a stretch by what the recording sounds like at each one, whatever lane they're on. Tells apart different drums, or another instrument leaking in. Groups are called s1, s2, ...; try different numbers of groups.", _span | {"groups": {"type": "integer"}}, [], "sounds"),
     "sound_amounts": ("How much of each sound group is in every note, for notes where two sounds land together. Pick clean groups as the ingredients. The result can be used in select.", _span | {"groups": _lanes}, [], "amounts"),
     "select": ("Name a set of notes. All conditions must hold. Times default to the stretch asked about. slots are whole 16ths 0-15. amounts are from sound_amounts, in dB.", _span | {
         "name": {"type": "string"}, "ids": _ints, "lanes_have": _lanes, "lanes_lack": _lanes, "lanes_are": _lanes, "sounds": _lanes,
         "amounts": {"type": "array", "items": {"type": "object", "properties": {"sound": {"type": "string"}, "above": _num, "below": _num}, "required": ["sound"]}},
         "slots": _ints, "not_slots": _ints, "sure_below": _num, "hold_over": _num, "chord_size": {"type": "integer"}, "without": _lanes}, [], "select"),
-    "change": ("Change every note in a selection: delete; move (from_lanes to to_lanes); drop_lanes (from_lanes); add_lanes or set_lanes (to_lanes); hold (seconds); played (hopo, strum or auto). On drums a hit moved to yellow, blue or green plays as a cymbal.", {
+    "change": ("Change every note in a selection: delete; move (from_lanes to to_lanes); drop_lanes (from_lanes); add_lanes or set_lanes (to_lanes); hold (seconds); played (hopo, strum, tap or auto). On drums a hit moved to yellow, blue or green plays as a cymbal.", {
         "selection": {"type": "string"}, "do": {"type": "string"}, "from_lanes": _lanes, "to_lanes": _lanes, "seconds": _num, "played": {"type": "string"}}, ["selection", "do"], "edit"),
     "add_notes": ("Add notes at times in seconds; each goes to the nearest 16th or triplet.", {"notes": {"type": "array", "items": {"type": "object", "properties": {
-        "t": _num, "lanes": _lanes, "hold": _num}, "required": ["t", "lanes"]}}}, ["notes"], "add"),
+        "t": _num, "lanes": _lanes, "hold": _num, "played": {"type": "string"}}, "required": ["t", "lanes"]}}}, ["notes"], "add"),
     "chart_again": ("Have RockWizard's own model chart a stretch again, leaning one way. kinds: busy (fewer notes), sparse (more notes), between, chords_big (smaller chords), chords_small (bigger chords), holds_long (shorter holds), holds_short (longer holds), frets_jumpy (frets follow the melody). step 1-4.",
                     _span | {"kinds": _lanes, "step": {"type": "integer"}}, ["kinds"], "redraw"),
     "summary": ("What the changes so far add up to.", {}, [], "summary"),
     "start_over": ("Forget every change so far.", {}, [], "start_over"),
-    "finish": ("End the job. outcome fixed: the changes are applied. outcome cant: nothing changes. reply is what the person reads.", {
-        "outcome": {"type": "string", "enum": ["fixed", "cant"]}, "reply": {"type": "string"}}, ["outcome", "reply"], "finish"),
+    "finish": ("End the job. outcome fixed: the changes are applied. ask: nothing changes yet and reply is one question to the person; you get their answer. cant: nothing changes. reply is what the person reads.", {
+        "outcome": {"type": "string", "enum": ["fixed", "ask", "cant"]}, "reply": {"type": "string"}}, ["outcome", "reply"], "finish"),
 }
 
 

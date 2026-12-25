@@ -14,7 +14,8 @@ orange and bit 5 an open note; drums bit 0 is the kick and bits 1-4 red, yellow,
 
 On guitar and bass a "set" or "add" may also say
   "hold": s       the sustain, in seconds (0: a plain note)
-  "hopo": h       "hopo" forces a hammer-on, "strum" a strum, "auto" lets the game decide
+  "hopo": h       "hopo" forces a hammer-on, "strum" a strum, "tap" makes it a tap, "auto" lets
+                  the game decide
 A set that only changes those keeps the lanes it has.
 
 Any edit may say which check spot it came from ("spot": note, frets or missing, chc.spots). "ok"
@@ -42,7 +43,7 @@ LOG = Path(__file__).resolve().parent.parent / "data" / "fixes.jsonl"
 INSTS = ("guitar", "bass", "drums")
 EXPERT = chart.DIFF_BASE["expert"]
 OPEN_NOTE, OPEN_BIT = EXPERT - 1, 5
-FORCE = {"hopo": EXPERT + 5, "strum": EXPERT + 6}  # Expert's force markers; "auto" is neither
+FORCE = {"hopo": EXPERT + 5, "strum": EXPERT + 6, "tap": chart.TAP_MARK}  # Expert's force markers and the tap marker; "auto" is none
 
 
 class Refused(ValueError):
@@ -146,8 +147,8 @@ def _no_overlap(expert: dict) -> None:
 
 
 def _forces(track, forces: dict) -> list:
-    """Expert's force markers as (start, note, end) once the chords in `forces` ({tick: "hopo",
-    "strum" or "auto"}) are set: a marker spanning one of them is cut around it."""
+    """Expert's force and tap markers as (start, note, end) once the chords in `forces` ({tick:
+    "hopo", "strum", "tap" or "auto"}) are set: a marker spanning one of them is cut around it."""
     out = []
     for a, n, b in rechart._spans(track):
         if n not in FORCE.values():

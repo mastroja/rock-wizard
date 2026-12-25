@@ -1462,7 +1462,7 @@ function renderLibrary() {
 
 // ---------- song fixes: say what's off with a chart, and Claude fixes it (chc/songfixes.py, chc/fixbot.py) ----------
 // The box and its answers are on the song's own page (fixBox) and in the chart view; Tidy > Song fixes lists them all.
-const FIX_STATE = { waiting: ["yellow", "Waiting"], working: ["accent", "Working on it"], undone: ["", "Undone"], fixed: ["green", "Fixed"], cant: ["red", "Not changed"], closed: ["", "Closed"] };
+const FIX_STATE = { waiting: ["yellow", "Waiting"], working: ["accent", "Working on it"], undone: ["", "Undone"], fixed: ["green", "Fixed"], asks: ["accent", "Has a question"], cant: ["red", "Not changed"], closed: ["", "Closed"] };
 const fixBusy = (r) => r.state === "waiting" || r.state === "working";
 const fixNote = (r, auto) => r.state === "working" ? "Claude is measuring the recording and fixing the chart. This can take a few minutes."
   : r.state !== "waiting" ? "" : r.error ? `Couldn't start: ${r.error}. It tries again later.` : !auto.on ? "Turn on Claude under Songs, Tidy, Song fixes to have this worked on."
@@ -1476,8 +1476,8 @@ function fixCardHTML(r, auto, named) {
     ${r.reply && !fixBusy(r) ? `<div class="answer">${esc(r.reply)}${r.change && r.state === "fixed" ? `<div class="faint">${esc(r.change)}</div>` : ""}</div>` : ""}
     ${note ? `<div class="faint">${esc(note)}</div>` : ""}
     <div class="row wrap" style="gap:8px">${!r.here ? `<span class="faint">This song has moved or gone.</span>`
-      : `${named || r.state === "fixed" ? `<button class="btn small" data-fxopen="${r.id}">${r.state === "fixed" ? "See it" : "Open the chart"}</button>` : ""}${(r.state === "fixed" || r.state === "cant") && r.backup ? `<button class="btn small" data-fxundo="${r.id}">${r.state === "fixed" ? "Undo" : "Undo the earlier fix"}</button>` : ""}`}
-      ${fixBusy(r) ? `<button class="btn small" data-fxset="${r.id}">Never mind</button>` : r.here ? `<button class="btn small" data-fxagain="${r.id}">${r.state === "fixed" ? "Still not right" : "Ask again"}</button>` : ""}
+      : `${named || r.state === "fixed" ? `<button class="btn small" data-fxopen="${r.id}">${r.state === "fixed" ? "See it" : "Open the chart"}</button>` : ""}${(r.state === "fixed" || r.state === "cant" || r.state === "asks") && r.backup ? `<button class="btn small" data-fxundo="${r.id}">${r.state === "fixed" ? "Undo" : "Undo the earlier fix"}</button>` : ""}`}
+      ${fixBusy(r) ? `<button class="btn small" data-fxset="${r.id}">Never mind</button>` : r.here ? `<button class="btn small" data-fxagain="${r.id}">${r.state === "fixed" ? "Still not right" : r.state === "asks" ? "Answer" : "Ask again"}</button>` : ""}
       ${r.state === "fixed" && r.here ? (r.good ? `<span class="faint">Sounds right. RockWizard learns from it.</span>` : `<button class="btn small" data-fxgood="${r.id}" title="RockWizard learns more from fixes you've confirmed">Sounds right</button>`) : ""}</div></div>`;
 }
 function wireFixCards(root, list, redraw, again) {
@@ -1504,7 +1504,7 @@ async function fixWatch(id) {
       const r = got.requests.find((x) => x.id === w);
       if (r && fixBusy(r)) continue;
       fixWatching.delete(w);
-      if (r && (r.state === "fixed" || r.state === "cant")) toast(`${r.title}, ${r.part}: ${r.state === "fixed" ? "fixed" : "left as it was. The song's page says why"}`);
+      if (r && ["fixed", "cant", "asks"].includes(r.state)) toast(`${r.title}, ${r.part}: ${r.state === "fixed" ? "fixed" : r.state === "asks" ? "Claude has a question. It's on the song's page" : "left as it was. The song's page says why"}`);
     }
     for (const f of [...fixSeen]) f(got);
   }
@@ -1527,7 +1527,7 @@ async function fixBox(box, s) {
   const tx = $("#fxtext", box), pick = () => $$("[data-fxpart]", box).forEach((b) => { b.classList.toggle("on", b.dataset.fxpart === part); b.disabled = !!again; });
   const mode = (r) => {
     again = r; $("#fxcancel", box).hidden = !r; if (r) part = r.part;
-    tx.placeholder = r ? "What's still off?" : "Say it like you'd tell a friend: the shaker is on red with the snare, or the solo at 2:10 has too many notes";
+    tx.placeholder = r ? (r.state === "asks" ? "Your answer" : "What's still off?") : "Say it like you'd tell a friend: the shaker is on red with the snare, or the solo at 2:10 has too many notes";
     pick(); if (r) { tx.value = ""; tx.focus(); }
   };
   const draw = () => {
@@ -1547,7 +1547,7 @@ async function fixBox(box, s) {
   $("#fxcancel", box).onclick = () => mode(null);
   $("#fxsend", box).onclick = async (e) => {
     const text = tx.value.trim(), b = e.currentTarget;
-    if (!text) { toast(again ? "Say what's still off first" : "Say what's off first"); tx.focus(); return; }
+    if (!text) { toast(again ? (again.state === "asks" ? "Type your answer first" : "Say what's still off first") : "Say what's off first"); tx.focus(); return; }
     if (!part) { toast("Pick guitar, bass or drums"); return; }
     b.disabled = true;
     try {
@@ -1571,7 +1571,7 @@ async function libFixes() {
         : "Starts by itself on this PC, not during a game, and uses your Claude plan. The old chart is always backed up."}</span></span></label></div>
     ${list.length ? `<div class="stack">${list.map((r) => `<div class="card">${fixCardHTML(r, auto, true)}</div>`).join("")}</div>` : `<div class="card empty">Nothing here yet.</div>`}`;
   const again = async (r) => {
-    const more = (prompt("What's still off?", "") || "").trim();
+    const more = (prompt(r.state === "asks" ? r.reply : "What's still off?", "") || "").trim();
     if (!more) return;
     try { await post("/api/songfixes/" + r.id, { state: "waiting", more }); fixWatch(r.id); } catch (e) { toast(e.message); }
     libFixes();
@@ -4186,7 +4186,7 @@ async function openHighway(s, show) {
   // words go to Claude when it's on (the quick picks alone are RockWizard's own, at once); the answer comes back here
   const secAsk = async (again) => {
     const sec = st.sec, text = sec.text.trim();
-    if (!text) { toast("Say what's still off first"); return; }
+    if (!text) { toast(sec.ask && sec.ask.state === "asks" ? "Type your answer first" : "Say what's still off first"); return; }
     if (st.fix[st.part].size && !sec.applied) { toast("Save or undo your own fixes first"); return; }
     if (sec.applied) { undo(); sec.applied = false; }
     sec.busy = true; fixBar();
@@ -4348,10 +4348,10 @@ async function openHighway(s, show) {
     const sec = st.sec;
     if (sec && sec.ask) {  // sent to Claude: how it's going, then the answer
       const r = sec.ask, busy = fixBusy(r);
-      bar.innerHTML = `<div class="hw-sec"><div class="row wrap" style="gap:8px">${busy ? `<span class="spinner"></span>` : ""}<b>${busy ? "Claude is on it" : r.state === "fixed" ? "Fixed. Play it to hear" : r.state === "cant" ? "The chart was left as it was" : "Called off"}</b></div>
+      bar.innerHTML = `<div class="hw-sec"><div class="row wrap" style="gap:8px">${busy ? `<span class="spinner"></span>` : ""}<b>${busy ? "Claude is on it" : r.state === "fixed" ? "Fixed. Play it to hear" : r.state === "asks" ? "Claude has a question" : r.state === "cant" ? "The chart was left as it was" : "Called off"}</b></div>
         <div class="sec-said">${esc(busy ? r.note || "This can take a few minutes. You can keep watching, or close this: the answer is on the song's page too." : r.reply || "")}${r.change && r.state === "fixed" ? `<div class="faint">${esc(r.change)}</div>` : ""}</div>
-        ${busy ? "" : `<textarea id="sectext" rows="1" maxlength="600" placeholder="What's still off?">${esc(sec.text)}</textarea>`}
-        <div class="row wrap" style="gap:8px"><span class="grow"></span>${busy ? "" : `${r.state === "fixed" && r.backup ? `<button class="btn small" id="secback">Undo</button>` : ""}<button class="btn small" id="secmore2">Still not right</button>`}
+        ${busy ? "" : `<textarea id="sectext" rows="1" maxlength="600" placeholder="${r.state === "asks" ? "Your answer" : "What's still off?"}">${esc(sec.text)}</textarea>`}
+        <div class="row wrap" style="gap:8px"><span class="grow"></span>${busy ? "" : `${r.state === "fixed" && r.backup ? `<button class="btn small" id="secback">Undo</button>` : ""}<button class="btn small" id="secmore2">${r.state === "asks" ? "Send" : "Still not right"}</button>`}
           <button class="btn small primary" id="secok">${busy ? "Hide" : "Done"}</button></div></div>`;
       const tx = $("#sectext", bar); if (tx) tx.oninput = () => { sec.text = tx.value; };
       $("#secok", bar).onclick = () => { st.sec = null; fixBar(); };

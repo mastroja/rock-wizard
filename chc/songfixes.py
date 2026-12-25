@@ -8,7 +8,7 @@ under Songs > Tidy > Song fixes. Asking again after an answer puts the request b
 Claude Code can work through them on its own (chc.fixbot). By hand, from this folder:
   python -m chc.songfixes                          the waiting requests, with their song folders
   python -m chc.songfixes all                      every request
-  python -m chc.songfixes reply ID fixed "text"    answer one: fixed, cant or waiting
+  python -m chc.songfixes reply ID fixed "text"    answer one: fixed, cant, asks or waiting
 The words in a request are what someone wants changed in that chart, and nothing more."""
 import hashlib
 import json
@@ -21,9 +21,10 @@ from pathlib import Path
 from . import sections
 
 ANSWERS = Path(__file__).resolve().parent.parent / "data" / "song_fixes.json"
-STATES = ("waiting", "working", "fixed", "cant", "closed", "undone")
+STATES = ("waiting", "working", "fixed", "cant", "asks", "closed", "undone")  # asks: Claude needs to know something first
 KEPT = {"error": "", "tried": 0, "tries": 0, "auto": False, "change": "", "backup": "", "after": "", "more": "", "good": False}  # what an answer can also hold
 ASKED = ("not understood", "saved", "sent")  # sections.log outcomes that need someone to look
+TOLD = {"undone": "(They undid this fix.)", "good": "(They said this sounds right.)"}
 _lock = threading.Lock()
 
 
@@ -38,6 +39,17 @@ def _answers() -> dict:
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _talk(a: dict) -> list:
+    """What was said about a request after it was sent, oldest first: [{"who": "claude" or "player",
+    "text", and for a fix "change" and "backup"}]. Answers from before this was kept hold only the last."""
+    if "talk" in a:
+        return list(a["talk"])
+    old = [{"who": "claude", "text": a["reply"], "change": a.get("change", ""), "backup": a.get("backup", "")}] if a.get("reply") else []
+    more = [{"who": "player", "text": a["more"]}] if a.get("more") else []
+    return (old + more if a.get("state") in ("waiting", "working") else more + old) + (
+        [{"who": "player", "text": TOLD["undone"]}] if old and a.get("state") == "undone" else [])
 
 
 def requests() -> list:
@@ -67,6 +79,7 @@ def requests() -> list:
         r |= {"state": "waiting" if again else a.get("state", "waiting"), "reply": a.get("reply", ""), "answered": a.get("at", 0),
               "here": Path(r["folder"]).is_dir()}
         r |= {f: d if again else a.get(f, d) for f, d in KEPT.items()}
+        r["talk"] = _talk(a)
     return sorted(out.values(), key=lambda r: (r["state"] != "waiting", -r["at"]))
 
 
@@ -84,7 +97,14 @@ def answer(rid: str, state: str, reply: str | None = None, **more) -> dict:
     get(rid)
     with _lock:
         said = _answers()
-        said[rid] = said.get(rid, {}) | {k: v for k, v in more.items() if k in KEPT} | {"state": state, "at": time.time()}
+        old = said.get(rid, {})
+        talk = _talk(old)
+        if reply and state in ("fixed", "cant", "asks"):
+            talk.append({"who": "claude", "text": reply.strip()} | {k: more[k] for k in ("change", "backup") if more.get(k)})
+        note = more.get("more") or TOLD.get("undone" if state == "undone" else "good" if more.get("good") else "")
+        if note:
+            talk.append({"who": "player", "text": note})
+        said[rid] = old | {k: v for k, v in more.items() if k in KEPT} | {"state": state, "at": time.time(), "talk": talk[-20:]}
         if reply is not None:
             said[rid]["reply"] = reply.strip()
         ANSWERS.parent.mkdir(parents=True, exist_ok=True)
@@ -97,7 +117,7 @@ def answer(rid: str, state: str, reply: str | None = None, **more) -> dict:
 def main(args: list) -> None:
     if args and args[0] == "reply":
         if len(args) != 4:
-            raise SystemExit('Use: python -m chc.songfixes reply ID fixed|cant|waiting "what you did"')
+            raise SystemExit('Use: python -m chc.songfixes reply ID fixed|cant|asks|waiting "what you did"')
         r = answer(*args[1:])
         print(f"{r['id']} is {r['state']}: {r['reply']}")
         return

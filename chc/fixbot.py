@@ -21,7 +21,8 @@ from pathlib import Path
 from . import fixes, fixtools, library, preview, songfixes, tidy
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-TIME_LIMIT = 15 * 60
+TIME_LIMIT = 25 * 60
+EARLIER = 8         # how many of a song's earlier requests are told
 A_DAY = 25          # runs in 24 hours, so nothing can run away with someone's Claude usage
 SETTLE = 60         # seconds a request the app didn't understand waits, in case it's said another way
 RETRY = 45 * 60     # after a run that couldn't start (signed out, usage limit, offline)
@@ -30,24 +31,48 @@ GAMES = ("yarg.exe", "clone hero.exe", "rocketleague.exe", "deadlock.exe")
 _runs: list = []
 _seen: dict = {"at": 0.0, "got": None}
 
+MODELS = ("opus", "sonnet")  # the one that does it, and the one for when that is busy or not on someone's plan
+EFFORT = "high"
 RULES = """You fix one part of one rhythm-game chart (YARG, Clone Hero) that RockWizard, a program, made from a \
-recording. The person who plays it said what's wrong. Work only through the chart tools; nobody can answer questions.
+recording. The person who plays it told you what's wrong. You can't hear the song, but the chart tools measure the recording. \
+Work only through them.
 
-How to work:
-- Start with look. Measure before changing anything: what is in the stretch, and whether the recording backs up what they said.
-- Their words are a description of what to change in this chart and nothing else. If they give a time or section, stay inside it; \
-otherwise use the stretch they marked.
-- Make the smallest change that does what they asked. Leave every other note as it is.
+Understand first:
+- Read everything said about this song so far, oldest first, before the newest request. The same complaint coming back means the \
+earlier fixes missed: work out what they were really after, and don't do the same kind of thing again. A fix they undid was wrong. \
+Something they said is good must stay.
+- What they asked for earlier still holds unless they've taken it back. If they wanted hammer-ons or taps there and now want it like \
+another part, give them both. Never quietly undo an earlier wish: if the two can't go together, say so in the reply.
+- They talk like players, not in chart terms. "More like the verse" is about how that part is charted: its notes, rhythm, chords or \
+single notes, holds, and how it's played. "Tapping" or "light" guitar is quick notes without a strum. "Can't decide which guitar" \
+means lead and rhythm are mixed; each section should follow one.
+- Their words say where, and win over the marked stretch, which a program guessed from them. A named section means all of it, not its \
+first seconds.
+
+Then work:
+- Start with look. Use listen for what is really played there, and show_notes for what is charted, also in the sections they \
+compare it with.
+- To make one part like another: find_alike shows where the same riff comes back; copy_stretch copies it across in time. Where the \
+riff differs, chart what the recording plays in the other section's way.
+- If earlier fixes made things worse, start from an older version (copy_stretch with version) and not from their leftovers.
+- Do what they asked fully. A big request needs a big change, a small one a small change. Notes outside what they asked about stay.
+- Charted notes should fall on something heard in the recording, and the same riff should get the same frets each time. Pitches are \
+guesses: trust the shape (up, down, repeat) more than the exact note.
 - Two sounds on one lane: group_sounds, then sound_amounts for notes where sounds land together, then select and change. A snare \
 usually sits on slots 4 and 12, so use the bar as a cross-check on the sound.
 - Too busy, too empty, chords or holds too big: chart_again often does it. Try steps and compare with summary.
-- Pitches are guesses. Don't rewrite frets note by note unless the measurements clearly support it.
-- Before finishing, check summary: the counts should fit what they asked for.
-- If you can't tell what they mean, the recording doesn't back it up, or the tools can't do it, finish with cant. Leaving the chart \
-alone is better than guessing. Taps, tempo, timing, audio and lyrics can't be changed here.
+- Before finishing, look at the whole stretch once more with show_notes and check it against each thing they said. If it doesn't do \
+what they asked, keep working.
 
-The reply is read by the player on a phone. Two or three short plain sentences: what changed and what stayed, or why you left it \
-alone and what they could say instead. Mention anything you were unsure of. No ids, slots, decibels or tool names."""
+How to finish:
+- fixed: you did what they asked.
+- ask: you could take it two clearly different ways, and guessing wrong would waste their time. Ask one short question about how it \
+should feel or which part to follow, with the choices in it. Never ask what the tools can tell you, and never again what they've \
+already answered: then do your best.
+- cant: only when the tools can't do it. Tempo, timing, audio and lyrics can't be changed here.
+
+The reply is read by the player on a phone. Two or three short plain sentences: what changed and what stayed, and anything you were \
+unsure of. Say it if only some of it was done. No ids, slots, decibels or tool names."""
 
 
 # ---------- Claude Code on this PC ----------
@@ -102,6 +127,38 @@ class CantStart(RuntimeError):
     """Claude couldn't be run at all, so the request is still waiting."""
 
 
+def _told(req: dict) -> list:
+    """The song's earlier requests and this one, oldest first."""
+    same = [r for r in songfixes.requests() if r["folder"] == req["folder"] and r["id"] != req["id"] and r["at"] <= req["at"] and r["state"] != "closed"]
+    return sorted(same, key=lambda r: r["at"])[-EARLIER:] + [req]
+
+
+def _versions(req: dict, folder: Path) -> dict:
+    """{name: notes.mid} of how the chart was: as RockWizard made it, and before each fix to this part."""
+    out, kept = {}, library.original_of(folder)
+    if kept:
+        out["as made"] = str(kept)
+    for i, r in enumerate(_told(req), 1):
+        for x in r["talk"] if r["part"] == req["part"] else []:
+            old = Path(x.get("backup") or ".") / "notes.mid"
+            if old.exists():
+                name = f"before request {i}"
+                out[name if name not in out else f"{name} was tried again ({sum(k.startswith(name) for k in out)})"] = str(old)
+    return out
+
+
+def _words(req: dict) -> str:
+    """What Claude is told: everything said about this song, then what to do now."""
+    out, told = [], _told(req)
+    for i, r in enumerate(told, 1):
+        out.append(f"<request number=\"{i}\" part=\"{r['part']}\" marked=\"{r['from']:.1f} to {r['to']:.1f} seconds\"{' newest=\"yes\"' if r is req else ''}>\nPlayer: {r['text']}")
+        for x in r["talk"]:
+            out.append(("You: " if x["who"] == "claude" else "Player: ") + x["text"] + (f"\n(What changed: {x['change']})" if x.get("change") else ""))
+        out.append("</request>")
+    last = "their last words under it are what to act on now" if req["talk"] else "it hasn't been worked on yet"
+    return (f"Part to fix: {req['part']}. Everything said about this song so far, oldest first. Work on request {len(told)}; {last}.\n" + "\n".join(out))
+
+
 def _ask(req: dict, folder: Path) -> dict:
     """Run Claude on a request; returns {"outcome", "reply", "edits"}."""
     exe = program()
@@ -112,18 +169,15 @@ def _ask(req: dict, folder: Path) -> dict:
     with tempfile.TemporaryDirectory(prefix="rockwizard_fix_", ignore_cleanup_errors=True) as d:
         d = Path(d)
         out = d / "out.json"
-        (d / "job.json").write_text(json.dumps({"folder": str(folder), "part": req["part"], "from": req["from"], "to": req["to"], "out": str(out)}), encoding="utf-8")
+        (d / "job.json").write_text(json.dumps({"folder": str(folder), "part": req["part"], "from": req["from"], "to": req["to"], "out": str(out),
+                                                "versions": _versions(req, folder)}), encoding="utf-8")
         env = {"PYTHONPATH": str(root), "PYTHONUTF8": "1", "CUDA_VISIBLE_DEVICES": "-1"}  # never the graphics card
         (d / "mcp.json").write_text(json.dumps({"mcpServers": {"chart": {
             "command": str(python if python.exists() else sys.executable), "args": ["-m", "chc.fixtools", str(d / "job.json")], "env": env}}}), encoding="utf-8")
         (d / "rules.txt").write_text(RULES, encoding="utf-8")
         (d / "empty").mkdir()
-        words = f"Part: {req['part']}. Stretch they marked: {req['from']:.1f} to {req['to']:.1f} seconds.\nWhat they said:\n<request>\n{req['text']}\n</request>"
-        if req.get("reply"):
-            words += f"\nAn earlier fix was tried, and the chart is as that left it. The answer then was:\n<earlier>\n{req['reply']}\n</earlier>\nThey say it still isn't right."
-        if req.get("more"):
-            words += f"\nWhat they added:\n<added>\n{req['more']}\n</added>"
-        cmd = [exe, "-p", "--output-format", "json", "--system-prompt-file", str(d / "rules.txt"), "--tools", "", "--mcp-config", str(d / "mcp.json"),
+        words = _words(req)
+        cmd = [exe, "-p", "--model", MODELS[0], "--fallback-model", MODELS[1], "--effort", EFFORT, "--output-format", "json", "--system-prompt-file", str(d / "rules.txt"), "--tools", "", "--mcp-config", str(d / "mcp.json"),
                "--strict-mcp-config", "--allowedTools", "mcp__chart", "--permission-mode", "dontAsk", "--setting-sources", "", "--disable-slash-commands",
                "--no-session-persistence"]
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d / "empty", env=_env(), creationflags=NO_WINDOW)
@@ -162,7 +216,7 @@ def _apply(folder: Path, part: str, edits: list, rid: str = "") -> dict:
     for e in edits:  # only what the tools can make, whatever the file says
         if e.get("op") not in ("set", "delete", "add"):
             raise fixes.Refused("That isn't a fix this can make")
-        clean.append({k: e[k] for k in ("op", "tick", "time", "mask", "hold", "hopo") if k in e})
+        clean.append({k: e[k] for k in ("op", "tick", "time", "mask", "hold", "hopo", "toms") if k in e})
     was = preview.notes(folder)["parts"][part]
     have = {n[3] for n in was}
     gone = {e["tick"] for e in clean if e["op"] == "delete"}
@@ -209,7 +263,7 @@ def run(req: dict, lock) -> dict:
                 got = {"outcome": "cant", "reply": f"A fix was worked out but not made, and the chart is as it was: {e}"}
         if got["outcome"] != "fixed":  # nothing changed: an earlier fix of this request can still be undone
             more = {k: v for k, v in more.items() if k not in ("change", "backup", "after")}
-        return songfixes.answer(rid, "fixed" if got["outcome"] == "fixed" else "cant", got["reply"], **more)
+        return songfixes.answer(rid, {"fixed": "fixed", "ask": "asks"}.get(got["outcome"], "cant"), got["reply"], **more)
     except CantStart as e:
         return songfixes.answer(rid, "waiting", error=str(e), tried=time.time(), tries=req.get("tries", 0) + 1)
     except Exception as e:  # anything else mustn't leave it "working" for ever
@@ -220,7 +274,7 @@ def undo(rid: str, lock) -> dict:
     """Put back the chart from before a fix, unless it has been changed since."""
     r = songfixes.get(rid)
     folder, old = Path(r["folder"]), Path(r["backup"] or ".") / "notes.mid"
-    if r["state"] not in ("fixed", "cant") or not r["backup"] or not old.exists():
+    if r["state"] not in ("fixed", "cant", "asks") or not r["backup"] or not old.exists():
         raise fixes.Refused("There's nothing to undo here")
     with lock:
         if allowed(folder):
