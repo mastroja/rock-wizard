@@ -152,7 +152,7 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
     <span class="pill live">Live at rockwizard.org</span>
     <span class="pill">In the app: Blaze 4.0 · Quake 3.0 · Thunder 2.0</span>
     <span class="pill">Learning from 959 library songs + 2,329 Encore songs</span>
-    <span class="pill">Updated Dec 23, 2026</span>
+    <span class="pill">Updated Dec 24, 2026</span>
   </div>
 </header>
 
@@ -203,8 +203,9 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
     <li class="done"><div><b>One model from audio to the whole chart (run 18)</b><span>Just behind Blaze alone (0.265 against 0.277), clearly ahead together with it: 0.311 exact frets and 0.859 notes at the right time, better on 38 of 52 test songs.</span></div><em>Finished Dec 22</em></li>
     <li class="done"><div><b>Blind play test, then Blaze 4.0</b><span>Four songs charted by the old and new guitar, marked only A and B. The new one won three.</span></div><em>In the app Dec 22</em></li>
     <li class="done"><div><b>Steadier beats</b><span>One tempo reading for the whole song instead of a new one every few seconds. RockWizard's own charts with tempo jumps fell from 31% to 5%, and bar lines land right 85% of the time, up from 76%. Notes score about the same. Not play-tested yet; three songs still jump.</span></div><em>In the app Dec 23</em></li>
+    <li class="done"><div><b>"Something off?" understands more</b><span>It runs on a stronger Claude, reads everything already said about the song, checks what the recording plays, can copy one section's riff to another, sets taps, and can ask a question back. Not in a release yet, and its first real fix hasn't been play-tested.</span></div><em>In the app Dec 24</em></li>
     <li><div><b>A pitch transcriber as a helper</b><span>Spotify's Basic Pitch turns audio into played notes. Feeding those to Blaze could help frets follow the melody. A quick side test.</span></div><em>Next free slot</em></li>
-    <li><div><b>Learn from your fixes</b><span>Every training run now learns from the notes you fixed or checked, and from the song fixes Claude makes for you while they stand. 899 notes so far: 675 drums from one song, 223 guitar and 1 bass. No run has used them yet.</span></div><em>Ready for the next run</em></li>
+    <li><div><b>Learn from your fixes</b><span>Every training run now learns from the notes you fixed or checked, and from the song fixes Claude makes for you while they stand. 964 notes so far: 675 drums from one song, 288 guitar and 1 bass. No run has used them yet.</span></div><em>Ready for the next run</em></li>
     <li><div><b>Vocals and keys from the Encore charts</b><span>Count the Encore charts with human vocal and keys parts; if there are enough, train a real vocals model and a first keys part.</span></div><em>Planned</em></li>
     
     <li><div><b>Full-band play test</b><span>Play drums and vocals on RockWizard charts, rate them, and fix drum notes with tap-to-fix.</span></div><em>When the gear arrives</em></li>
@@ -212,7 +213,6 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
   <div class="cols">
     <div class="card"><h3 style="margin-bottom:10px">App features planned</h3>
       <ul class="list">
-        <li><b>Taps from your own words</b><span>"Something off?" can change hammer-ons and holds, but can't set tap notes yet.</span></li>
         <li><b>Better vocal timing</b><span>56% of syllables start within 0.1 s of the human's, up from 50%. About a third of charted singing still isn't in the human chart.</span></li>
         <li><b>A new name for the project folder</b><span>Later.</span></li>
       </ul>
@@ -291,7 +291,7 @@ footer { padding-top: 48px; color: var(--faint); font-size: 13.5px; }
       <li><b>No duplicates:</b> checks the game, shelf, Staging and queue first</li>
     </ul></div>
     <div class="card"><h3>Fixing charts</h3><ul>
-      <li><b>Something off?</b> Say what's wrong on a song's page and Claude fixes the chart, with an undo (needs Claude Code on the PC)</li>
+      <li><b>Something off?</b> Say what's wrong on a song's page and Claude fixes the chart or asks you a question, with an undo (needs Claude Code on the PC)</li>
       <li><b>Describe a section</b> in plain words ("the chorus is too busy") and hear the fix before keeping it</li>
       <li><b>Tap or drag to fix</b> single notes on the note highway</li>
       <li><b>Checks</b> flag spots the models weren't sure of</li>
